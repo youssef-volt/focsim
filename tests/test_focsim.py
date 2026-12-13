@@ -85,6 +85,33 @@ o_lo = metrics.step_metrics(lo["trace"], "i", 5.0)["overshoot_pct"]
 o_hi = metrics.step_metrics(hi["trace"], "i", 5.0)["overshoot_pct"]
 check("higher bandwidth rings more", o_hi > o_lo + 20.0, "%.1f vs %.1f" % (o_hi, o_lo))
 
+# 9. tune builds the same motor the example set does, so the CLI path is not a second model
+from focsim.__main__ import motor_from_args, max_bandwidth_with_overshoot
+
+
+class Args(object):
+    resistance_mohm = 120.0
+    inductance_uh = 45.0
+    ke = 0.00584
+    inertia = 5.0e-6
+    friction = 1.0e-6
+    vdc = 16.8
+    pole_pairs = 7
+    label = "same as 2207-drone"
+
+
+custom = motor_from_args(Args())
+for key in ("R", "L", "kt", "J", "B", "vmax"):
+    check("tune motor %s matches the example" % key,
+          abs(custom[key] - m[key]) <= 1e-12 * max(abs(m[key]), 1e-12),
+          "%r vs %r" % (custom[key], m[key]))
+
+# 10. a smaller bus cannot buy a higher bandwidth
+low_bus = dict(custom, vdc_v=8.5, vmax=8.5 / 3 ** 0.5)
+check("a smaller bus cannot buy a higher bandwidth",
+      (max_bandwidth_with_overshoot(low_bus)["bandwidth_hz"] or 0.0)
+      <= (max_bandwidth_with_overshoot(custom)["bandwidth_hz"] or 0.0))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

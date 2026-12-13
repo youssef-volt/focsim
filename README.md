@@ -92,6 +92,39 @@ A real digital loop breaks that. The voltage is computed in one control period a
 
 The speed loop closes around the current loop, which is treated as a first-order lag of its design bandwidth. Ten times slower keeps the two loops far enough apart that the inner loop is effectively instantaneous from the outer loop's point of view.
 
+## Your own motor
+
+The three example motors exist so the tool can be run and checked. For a motor you have
+parameters for, `tune` designs the loop from the values you give it and reports the decision
+rather than a table:
+
+```bash
+python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
+    --inertia 5e-6 --vdc 16.8 --label "2207 drone motor"
+```
+
+```
+motor            2207 drone motor
+bus              16.8 V DC, so the linear limit is 9.70 V
+delay            100 us (2 control periods at 20 kHz)
+
+recommended      700 Hz current loop, the fastest that stays under 10% overshoot
+gains            Kp = 0.19792 V/A    Ki = 527.8 V/(A s)
+phase margin     64.8 deg with the delay (90.0 deg without)
+gain margin      11.1 dB
+simulated step   5.0 A: rise 200 us, overshoot 8.1%, settle 650 us
+voltage          peak 1.39 V of 9.70 V available
+```
+
+It asks for the overshoot you can live with, not for a bandwidth, because the bandwidth is the
+answer and the overshoot is the constraint. `--overshoot`, `--current`, `--max-bandwidth` and
+`--json` change the question or the output format. The same motor through the built-in example
+set gives the same 700 Hz, which is what the tests check: the command line path builds the same
+motor dict, it is not a second model.
+
+When nothing meets the target the command says so instead of returning the closest attempt, and
+when the step runs into the bus it prints the peak voltage against the limit.
+
 ## Reproduce it
 
 ```bash
@@ -107,10 +140,14 @@ python3 tools/make_figures.py
 # 4. rebuild the demo page
 python3 tools/build_demo.py
 
-# 5. tests, no pytest needed
+# 5. design for a motor you have parameters for
+python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
+    --inertia 5e-6 --vdc 16.8
+
+# 6. tests, no pytest needed
 python3 tests/test_focsim.py
 
-# 6. prove the page and the package agree
+# 7. prove the page and the package agree
 python3 tools/parity_check.py
 ```
 

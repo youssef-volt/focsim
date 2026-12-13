@@ -2,6 +2,8 @@
 
     python3 -m focsim design          # print the design table for the example motors
     python3 -m focsim report          # write results/*.json and results/design.md
+    python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
+        --inertia 5e-6 --vdc 16.8          # design for your own motor
 """
 import argparse
 import json
@@ -107,6 +109,103 @@ def design_one(name, current_bw=None):
             "load_recovery_s": dip.get("recovery_s"),
         },
     }
+
+
+def motor_from_args(args):
+    """Build the same motor dict the example sets produce, from values on the command line."""
+    m = {
+        "name": "custom",
+        "label": args.label,
+        "R_ohm": args.resistance_mohm / 1000.0,
+        "L_uh": args.inductance_uh,
+        "ke": args.ke,
+        "J_kgm2": args.inertia,
+        "B_nms": args.friction,
+        "vdc_v": args.vdc,
+        "pole_pairs": args.pole_pairs,
+    }
+    m["L"] = m["L_uh"] * 1e-6
+    m["R"] = m["R_ohm"]
+    m["vmax"] = m["vdc_v"] / 3 ** 0.5
+    m["kt"] = m["ke"]
+    m["J"] = m["J_kgm2"]
+    m["B"] = m["B_nms"]
+    return m
+
+
+def cmd_tune(args):
+    """Design the current loop for a motor given on the command line, at a chosen overshoot.
+
+    The bandwidth is not asked for: it is the highest one the simulation keeps under the
+    overshoot target, which is the question a person actually has. Voltage limiting is
+    reported, not hidden, because at high bandwidth the step runs into the bus.
+    """
+    m = motor_from_args(args)
+    best = max_bandwidth_with_overshoot(m, limit_pct=args.overshoot,
+                                        top_hz=args.max_bandwidth, step_hz=args.step_hz)
+    if best["bandwidth_hz"] is None:
+        print("no bandwidth up to %.0f Hz keeps overshoot under %.1f%% on this motor."
+              % (args.max_bandwidth, args.overshoot))
+        run = sim.sim_current_step(m, args.step_hz, i_ref=args.current, t_end=0.004,
+                                   fsw=FSW_HZ, delay_samples=int(DELAY_SAMPLES))
+        sm = metrics.step_metrics(run["trace"], "i", args.current)
+        print("at %.0f Hz the simulated overshoot is %.1f%%, so the voltage limit or the "
+              "delay is already dominant." % (args.step_hz, sm.get("overshoot_pct") or 0.0))
+        return None
+
+    bw = best["bandwidth_hz"]
+    delay_s = DELAY_SAMPLES / FSW_HZ
+    ci = loops.current_pi(m, bw)
+    tf = lambda s: loops.current_loop(m, ci["Kp"], ci["Ki"], s, delay_s=delay_s)
+    mi = loops.margins(tf)
+    mi_ideal = loops.margins(lambda s: loops.current_loop(m, ci["Kp"], ci["Ki"], s))
+    run = sim.sim_current_step(m, bw, i_ref=args.current, t_end=0.004, fsw=FSW_HZ,
+                               delay_samples=int(DELAY_SAMPLES))
+    sm = metrics.step_metrics(run["trace"], "i", args.current)
+    peak_v = max(abs(p["v"]) for p in run["trace"])
+    out = {
+        "motor": m["label"],
+        "bandwidth_hz": bw,
+        "Kp_v_per_a": ci["Kp"],
+        "Ki_v_per_a_s": ci["Ki"],
+        "phase_margin_ideal_deg": mi_ideal["phase_margin_deg"],
+        "phase_margin_deg": mi["phase_margin_deg"],
+        "gain_margin_db": mi["gain_margin_db"],
+        "rise_s": sm.get("rise_s"),
+        "overshoot_pct": sm.get("overshoot_pct"),
+        "settling_s": sm.get("settling_s"),
+        "peak_voltage_v": peak_v,
+        "vmax_v": m["vmax"],
+        "voltage_limited": peak_v >= m["vmax"] - 1e-9,
+        "overshoot_target_pct": args.overshoot,
+        "step_current_a": args.current,
+        "delay_s": delay_s,
+    }
+    if args.json:
+        print(json.dumps(out, indent=1))
+        return out
+    print("motor            %s" % out["motor"])
+    print("bus              %.1f V DC, so the linear limit is %.2f V" % (m["vdc_v"], m["vmax"]))
+    print("delay            %.0f us (%.0f control periods at %.0f kHz)"
+          % (delay_s * 1e6, DELAY_SAMPLES, FSW_HZ / 1000))
+    print("")
+    print("recommended      %.0f Hz current loop, the fastest that stays under %.1f%% overshoot"
+          % (bw, args.overshoot))
+    print("gains            Kp = %.5f V/A    Ki = %.1f V/(A s)" % (ci["Kp"], ci["Ki"]))
+    print("phase margin     %.1f deg with the delay (%.1f deg without)"
+          % (mi["phase_margin_deg"] or 0.0, mi_ideal["phase_margin_deg"] or 0.0))
+    print("gain margin      %s" % (("%.1f dB" % mi["gain_margin_db"]) if mi["gain_margin_db"] else "none"))
+    print("simulated step   %s A: rise %s us, overshoot %.1f%%, settle %s us"
+          % (args.current,
+             ("%.0f" % (sm["rise_s"] * 1e6)) if sm.get("rise_s") else "n/a",
+             sm.get("overshoot_pct") or 0.0,
+             ("%.0f" % (sm["settling_s"] * 1e6)) if sm.get("settling_s") else "n/a"))
+    print("voltage          peak %.2f V of %.2f V available%s"
+          % (peak_v, m["vmax"], ", so this design is voltage limited" if out["voltage_limited"] else ""))
+    print("")
+    print("Simulated, not measured. The motor parameters are yours, the model is the one in "
+          "this repository.")
+    return out
 
 
 def cmd_design(args):
@@ -234,6 +333,23 @@ def main():
     r = sub.add_parser("report", help="write the result files")
     r.add_argument("--out", default="results")
     r.set_defaults(func=cmd_report)
+
+    t = sub.add_parser("tune", help="design the current loop for a motor you describe")
+    t.add_argument("--resistance-mohm", type=float, required=True, help="phase resistance, mOhm")
+    t.add_argument("--inductance-uh", type=float, required=True, help="phase inductance, uH")
+    t.add_argument("--ke", type=float, required=True, help="V per mechanical rad/s, = kt in N*m/A")
+    t.add_argument("--inertia", type=float, required=True, help="rotor inertia, kg m^2")
+    t.add_argument("--vdc", type=float, required=True, help="DC bus, V")
+    t.add_argument("--friction", type=float, default=1e-6, help="viscous friction, N*m*s")
+    t.add_argument("--pole-pairs", type=int, default=7)
+    t.add_argument("--label", default="your motor")
+    t.add_argument("--overshoot", type=float, default=OVERSHOOT_TARGET_PCT,
+                   help="overshoot target, percent (default 10)")
+    t.add_argument("--current", type=float, default=5.0, help="step amplitude, A")
+    t.add_argument("--max-bandwidth", type=float, default=2500.0)
+    t.add_argument("--step-hz", type=float, default=50.0)
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=cmd_tune)
     args = p.parse_args()
     args.func(args)
 
