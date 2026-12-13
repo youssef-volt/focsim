@@ -1,0 +1,152 @@
+<p align="center">
+  <img src="docs/hero.svg" alt="focsim: design a field-oriented-control current loop and a speed loop" width="880">
+</p>
+
+<p align="center">
+  <a href="demo/index.html"><b>Interactive demo</b></a> &nbsp;·&nbsp;
+  <a href="results/design.md">Design report</a> &nbsp;·&nbsp;
+  <a href="#method">Method</a> &nbsp;·&nbsp;
+  <a href="#limits">Limits</a> &nbsp;·&nbsp;
+  <a href="#reproduce-it">Reproduce it</a>
+</p>
+
+<p align="center">
+  <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-0b7285?style=flat-square">
+  <img alt="deps" src="https://img.shields.io/badge/deps-numpy%20%C2%B7%20matplotlib-0b7285?style=flat-square">
+  <img alt="simulated" src="https://img.shields.io/badge/all%20numbers-simulated-b45309?style=flat-square">
+  <img alt="data" src="https://img.shields.io/badge/third--party%20data-none-1f6f43?style=flat-square">
+  <img alt="code licence" src="https://img.shields.io/badge/code%20licence-not%20chosen-6b7280?style=flat-square">
+</p>
+
+**Size the current loop and the speed loop of a field-oriented drive, and see what the transport delay and the voltage limit actually cost you.**
+
+The textbook design gives a current loop with a 90 degree phase margin. Put that design into a real digital loop, where the voltage computed in one control period is applied a period or two later, and the same gains come back with 54 degrees of margin and 31% overshoot. focsim prints both numbers, side by side, for the same gains.
+
+Everything here is a simulation. No motor, drive or bench was involved, and the three motor parameter sets are examples written down for the tool, not datasheet values for a product. Do not quote a number from this page as a measurement.
+
+|  |  |
+|---|---|
+| **Design** | zero cancellation: `Kp = L*wc`, `Ki = R*wc` for the current loop, `Kp = J*ws/kt`, `Ki = B*ws/kt` for the speed loop |
+| **Model** | winding `1/(L s + R)`, back-EMF, voltage limit `Vdc/sqrt(3)`, current limit, inertia and friction, load torque |
+| **Runs at** | 20 kHz control rate, speed loop at 2 kHz, two control periods of transport delay |
+| **Reports** | gains, phase margin with and without the delay, simulated rise time, overshoot, settling, load dip, and the highest bandwidth that stays under 10% overshoot |
+
+## The demo
+
+`demo/index.html` is one self-contained page: no server, no build step, no network calls. Move the bandwidth slider and watch the step response ring; change the delay and watch the margin collapse; load the motor and see the dip.
+
+<p align="center">
+  <a href="demo/index.html"><img src="results/demo_screenshot.png" alt="focsim demo: bandwidth, delay and load sliders, a current step and a speed step, and the design table" width="640"></a>
+</p>
+
+The page runs `demo/engine.js`, which is the same discrete loop the Python package runs. `tools/parity_check.py` runs both on five parameter sets and compares rise time, overshoot and final value; the worst relative difference is about 1e-13, so the page cannot drift away from the CLI.
+
+## Results
+
+<p align="center">
+  <img src="results/current_loop.png" alt="loop gain and phase with and without the delay, and step responses for the three example motors" width="880">
+</p>
+
+The left column is the loop gain of the 1 kHz design, solid with the delay and dashed without it. The right column is the simulated step for each motor at its own design bandwidth. The 2207 gets to 5 A in 100 us and then overshoots to 6.5 A: 31% overshoot, from a design that has a 90 degree margin on paper.
+
+<p align="center">
+  <img src="results/bandwidth_sweep.png" alt="phase margin and simulated overshoot against current-loop bandwidth" width="880">
+</p>
+
+One motor, one delay, swept over bandwidth. The margin falls almost linearly with bandwidth, because the delay contributes phase proportional to frequency: 65 degrees at 700 Hz, 54 at 1 kHz, 36 at 1.5 kHz, and none left at 2.5 kHz. The overshoot follows the margin down and then falls off a cliff: 8% at 700 Hz, 31% at 1 kHz, 281% at 2 kHz. For this motor and this delay, 700 Hz is the last design that stays under 10%.
+
+<p align="center">
+  <img src="results/windup.png" alt="current step into the voltage limit with and without anti-windup, and the commanded voltage" width="880">
+</p>
+
+A 20 A step on a small 8.5 V bus asks for more volts than the drive has, for the first fraction of a millisecond. With the integrator free to keep charging, the loop overshoots by 25% and takes longer to settle; conditional integration brings it to 0%. The right panel shows why: the output is pinned at 4.9 V while the integrator is still winding up behind it.
+
+<p align="center">
+  <img src="results/speed_loop.png" alt="speed step to 100 rad/s with a load step, and the current command during it" width="880">
+</p>
+
+The speed loop sits ten times slower than the current loop. It reaches 100 rad/s, then a 0.02 N m load step costs 6.4% of speed and is recovered. The current command shows the 10 A limit during the launch, and the small extra current the load needs afterwards.
+
+## Design table
+
+| motor | R (mOhm) | L (uH) | ke | Vdc | bw | Kp | Ki | PM ideal | PM with delay | rise | overshoot | max bw under 10% |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2207 drone motor | 120 | 45 | 0.0058 | 17 | 1000 Hz | 0.2827 | 754.0 | 90.0 deg | 54.0 deg | 100 us | 31.5% | 700 Hz |
+| 5065 hub motor | 50 | 120 | 0.0200 | 48 | 800 Hz | 0.6032 | 251.3 | 90.0 deg | 61.2 deg | 150 us | 14.8% | 700 Hz |
+| small servo motor | 800 | 250 | 0.0120 | 12 | 500 Hz | 0.7854 | 2513.3 | 90.0 deg | 72.0 deg | 350 us | 0.0% | 1650 Hz (voltage limited) |
+
+The servo row carries a warning on purpose. Its 1650 Hz figure is not a better loop: at that bandwidth the step spends the whole transient against the voltage limit, and a pinned voltage hides overshoot. The tool records that (`voltage_limited` in `results/design.json`) instead of letting the number look like a win.
+
+Full table with speed-loop numbers: `results/design.md`.
+
+## Method
+
+Per axis, the winding is `1/(L s + R)` and the PI controller is `Kp + Ki/s`. Choosing `Kp = L*wc` and `Ki = R*wc` cancels the electrical pole and leaves a first-order closed loop of bandwidth `wc`, which is where the 90 degree margin comes from:
+
+```
+L(s) = (Kp + Ki/s) / (L s + R)      with  Kp = L wc,  Ki = R wc
+     = wc / s                       ideal, infinite gain margin, 90 deg phase margin
+```
+
+A real digital loop breaks that. The voltage is computed in one control period and applied about 1.5 to 2 periods later, so the model gains a term `exp(-s*Td)` with `Td = 2/20 kHz = 100 us`. At 1 kHz that is 36 degrees of extra lag, and it grows with frequency. The voltage limit adds a nonlinearity on top, and the anti-windup is what keeps the integrator from fighting it.
+
+The speed loop closes around the current loop, which is treated as a first-order lag of its design bandwidth. Ten times slower keeps the two loops far enough apart that the inner loop is effectively instantaneous from the outer loop's point of view.
+
+## Reproduce it
+
+```bash
+# 1. design the loops and print the table
+python3 -m focsim design
+
+# 2. run the experiments and write results/*.json plus results/design.md
+python3 -m focsim report
+
+# 3. rebuild every figure in this README from the committed result files
+python3 tools/make_figures.py
+
+# 4. rebuild the demo page
+python3 tools/build_demo.py
+
+# 5. tests, no pytest needed
+python3 tests/test_focsim.py
+
+# 6. prove the page and the package agree
+python3 tools/parity_check.py
+```
+
+Step 3 reads only the files in `results/`, so the figures rebuild without re-running anything. The whole pipeline takes a couple of seconds.
+
+Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parity check also needs node.
+
+## Limits
+
+- **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
+- **Linear dq model only.** No magnetic saturation, no cross coupling between the d and q axes, no temperature. A real motor at high current has a different inductance than the one you typed in.
+- **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
+- **No sensing model.** Encoder or observer delay, quantisation and current-sense noise are absent, so the real loop is a little worse than this one.
+- **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here adapts them as the bus sags or the motor heats.
+- **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
+- **The speed loop assumes the inner loop is ideal.** That assumption is reasonable at a 10:1 separation and wrong at 3:1.
+
+## Licence
+
+Code licence: not chosen yet. Until one is added, the code is not licensed for reuse.
+
+No third-party data is used or redistributed: the parameter sets are written in `focsim/motor.py` and the results come from this repository's own simulation.
+
+## Layout
+
+```
+focsim/motor.py         example motor parameter sets and the unit convention
+focsim/loops.py         PI design, loop transfer functions, margins, bandwidth
+focsim/sim.py           discrete-time current loop and speed loop simulation
+focsim/metrics.py       rise time, overshoot, settling, load dip
+focsim/__main__.py      CLI: design, report
+tests/test_focsim.py    runs without pytest
+tools/make_figures.py   rebuilds every README figure from results/
+tools/build_demo.py     builds demo/index.html from engine.js and the presets
+tools/parity_check.py   compares the browser engine against the Python package
+results/                design table, sweep, windup experiment, figures
+docs/                   the block diagram in the header
+demo/index.html         the interactive page, no build step
+```
