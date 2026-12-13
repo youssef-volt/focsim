@@ -1,0 +1,158 @@
+{
+ "convention": {
+  "ke": "V per mechanical rad/s",
+  "kt": "= ke, N*m/A",
+  "iq": "peak phase current, A",
+  "vmax": "Vdc/sqrt(3), space-vector linear limit",
+  "control_rate_hz": 20000.0,
+  "speed_loop_rate_hz": 2000.0,
+  "delay_samples": 2.0,
+  "overshoot_target_pct": 10.0
+ },
+ "motors": [
+  {
+   "name": "2207-drone",
+   "label": "2207 drone motor (drivetrain-scale)",
+   "motor": {
+    "R_ohm": 0.12,
+    "L_uh": 45.0,
+    "ke": 0.00584,
+    "J_kgm2": 5e-06,
+    "B_nms": 1e-06,
+    "vdc_v": 16.8,
+    "pole_pairs": 7
+   },
+   "vmax_v": 9.699484522385713,
+   "current_loop": {
+    "design_bandwidth_hz": 1000.0,
+    "Kp_v_per_a": 0.28274333882308134,
+    "Ki_v_per_a_s": 753.9822368615503,
+    "predicted_bandwidth_hz": 2405.1880245842394,
+    "phase_margin_ideal_deg": 90.0,
+    "phase_margin_deg": 53.999979184343644,
+    "gain_margin_db": 7.958791047559837,
+    "crossover_hz": 1000.0,
+    "delay_s": 0.0001,
+    "rise_s": 0.00010000000000000002,
+    "overshoot_pct": 31.480237956513957,
+    "settling_s": 0.0011,
+    "final_error_a": -9.859679328982907e-06,
+    "peak_voltage_v": 1.9792033717615694,
+    "voltage_limited": false,
+    "max_bandwidth_10pct_overshoot": {
+     "bandwidth_hz": 700.0,
+     "voltage_limited": false
+    }
+   },
+   "speed_loop": {
+    "design_bandwidth_hz": 100.0,
+    "Kp_a_per_rad_s": 0.5379439475324989,
+    "Ki_a_per_rad": 0.10758878950649976,
+    "predicted_bandwidth_hz": 120.09619067605344,
+    "phase_margin_deg": 80.73497441902987,
+    "gain_margin_db": 24.797087247102652,
+    "rise_s": 0.007,
+    "overshoot_pct": 0.0,
+    "settling_s": 0.00985,
+    "load_dip_pct": 6.355520823144717,
+    "load_recovery_s": 4.999999999999449e-05
+   }
+  },
+  {
+   "name": "5065-hub",
+   "label": "5065 hub motor (small vehicle)",
+   "motor": {
+    "R_ohm": 0.05,
+    "L_uh": 120.0,
+    "ke": 0.02,
+    "J_kgm2": 0.0012,
+    "B_nms": 0.0002,
+    "vdc_v": 48.0,
+    "pole_pairs": 7
+   },
+   "vmax_v": 27.71281292110204,
+   "current_loop": {
+    "design_bandwidth_hz": 800.0,
+    "Kp_v_per_a": 0.6031857894892403,
+    "Ki_v_per_a_s": 251.32741228718348,
+    "predicted_bandwidth_hz": 1801.6499328049292,
+    "phase_margin_ideal_deg": 90.0,
+    "phase_margin_deg": 61.19999509752111,
+    "gain_margin_db": 9.896991307720963,
+    "crossover_hz": 799.9999999999999,
+    "delay_s": 0.0001,
+    "rise_s": 0.00015,
+    "overshoot_pct": 14.834029648630889,
+    "settling_s": 0.0009,
+    "final_error_a": -0.0009165589343664848,
+    "peak_voltage_v": 3.2044245066615886,
+    "voltage_limited": false,
+    "max_bandwidth_10pct_overshoot": {
+     "bandwidth_hz": 700.0,
+     "voltage_limited": false
+    }
+   },
+   "speed_loop": {
+    "design_bandwidth_hz": 80.0,
+    "Kp_a_per_rad_s": 30.159289474462007,
+    "Ki_a_per_rad": 5.026548245743669,
+    "predicted_bandwidth_hz": 94.46224521701346,
+    "phase_margin_deg": 81.45143971474491,
+    "gain_margin_db": 26.604305898034717,
+    "rise_s": null,
+    "overshoot_pct": 0.0,
+    "settling_s": 0.15,
+    "load_dip_pct": -0.032956613621411786,
+    "load_recovery_s": 4.999999999999449e-05
+   }
+  },
+  {
+   "name": "servo-small",
+   "label": "small servo motor (high resistance)",
+   "motor": {
+    "R_ohm": 0.8,
+    "L_uh": 250.0,
+    "ke": 0.012,
+    "J_kgm2": 2e-05,
+    "B_nms": 5e-06,
+    "vdc_v": 12.0,
+    "pole_pairs": 4
+   },
+   "vmax_v": 6.92820323027551,
+   "current_loop": {
+    "design_bandwidth_hz": 500.0,
+    "Kp_v_per_a": 0.7853981633974483,
+    "Ki_v_per_a_s": 2513.2741228718346,
+    "predicted_bandwidth_hz": 790.2986473082838,
+    "phase_margin_ideal_deg": 90.0,
+    "phase_margin_deg": 71.99999574503137,
+    "gain_margin_db": 13.97939096083946,
+    "crossover_hz": 500.0000000000001,
+    "delay_s": 0.0001,
+    "rise_s": 0.00035000000000000005,
+    "overshoot_pct": 0.0,
+    "settling_s": 0.00085,
+    "final_error_a": -2.4839204542992377e-05,
+    "peak_voltage_v": 5.811946409141117,
+    "voltage_limited": false,
+    "max_bandwidth_10pct_overshoot": {
+     "bandwidth_hz": 1650.0,
+     "voltage_limited": true
+    }
+   },
+   "speed_loop": {
+    "design_bandwidth_hz": 50.0,
+    "Kp_a_per_rad_s": 0.5235987755982989,
+    "Ki_a_per_rad": 0.13089969389957473,
+    "predicted_bandwidth_hz": 57.497254666506905,
+    "phase_margin_deg": 82.5261317735865,
+    "gain_margin_db": 30.47188483576767,
+    "rise_s": 0.01695,
+    "overshoot_pct": 0.0,
+    "settling_s": 0.0236,
+    "load_dip_pct": 3.1695908131402515,
+    "load_recovery_s": 4.999999999999449e-05
+   }
+  }
+ ]
+}

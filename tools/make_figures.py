@@ -1,0 +1,254 @@
+"""Rebuild every README figure from the committed result files.
+
+    results/design.json      loop design, margins, step metrics per motor
+    results/sweep.json       bandwidth sweep on one motor
+    results/windup.json      step into the voltage limit, with and without anti-windup
+    results/speed_step.json  speed step and load rejection
+
+Outputs:
+
+    results/current_loop.png     loop gain with and without delay, and the step responses
+    results/bandwidth_sweep.png  where the loop stops being well behaved
+    results/windup.png           the integrator, the voltage limit, and what anti-windup buys
+    results/speed_loop.png       speed step and load rejection
+
+Run: python3 tools/make_figures.py
+"""
+import cmath
+import json
+import math
+import os
+import sys
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+INK = "#0d1117"
+SLATE = "#57606a"
+GRID = "#e6eaee"
+TEAL = "#0b7285"
+ACCENT = "#e8590c"
+GREEN = "#2f7d4f"
+
+plt.rcParams.update({
+    "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
+    "font.family": "DejaVu Sans", "font.size": 10.5,
+    "axes.edgecolor": "#b6bfc9", "axes.labelcolor": INK, "axes.titlecolor": INK,
+    "xtick.color": SLATE, "ytick.color": SLATE,
+    "axes.spines.top": False, "axes.spines.right": False,
+    "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.8, "axes.axisbelow": True,
+})
+
+DESIGN = json.load(open(os.path.join(ROOT, "results", "design.json")))
+SWEEP = json.load(open(os.path.join(ROOT, "results", "sweep.json")))
+WIND = json.load(open(os.path.join(ROOT, "results", "windup.json")))
+SPEED = json.load(open(os.path.join(ROOT, "results", "speed_step.json")))
+MOTORS = {m["name"]: m for m in DESIGN["motors"]}
+
+
+def loop_gain(R, L, Kp, Ki, f, delay_s):
+    s = 2j * math.pi * f
+    g = (Kp + Ki / s) / (L * s + R)
+    return g * cmath.exp(-s * delay_s) if delay_s else g
+
+
+def fig_current_loop():
+    d = MOTORS["2207-drone"]["current_loop"]
+    m = MOTORS["2207-drone"]["motor"]
+    R, L = m["R_ohm"], m["L_uh"] * 1e-6
+    Kp, Ki = d["Kp_v_per_a"], d["Ki_v_per_a_s"]
+    delay = d["delay_s"]
+
+    freqs = np.logspace(1, 4.3, 900)
+    mag = [20 * math.log10(abs(loop_gain(R, L, Kp, Ki, f, delay))) for f in freqs]
+    mag0 = [20 * math.log10(abs(loop_gain(R, L, Kp, Ki, f, 0.0))) for f in freqs]
+    ph, ph0, shift, last = [], [], 0.0, None
+    for f in freqs:
+        g = loop_gain(R, L, Kp, Ki, f, delay)
+        raw = math.degrees(cmath.phase(g))
+        if last is not None:
+            if raw - last < -180:
+                shift += 360.0
+            elif raw - last > 180:
+                shift -= 360.0
+        last = raw
+        ph.append(raw + shift)
+    ph0 = []
+    for f in freqs:
+        g = loop_gain(R, L, Kp, Ki, f, 0.0)
+        ph0.append(math.degrees(cmath.phase(g)))
+
+    fig = plt.figure(figsize=(13.4, 6.0), dpi=170)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.05, 1], hspace=0.12, wspace=0.22)
+    ax1 = fig.add_subplot(gs[0, 0])
+    axp = fig.add_subplot(gs[1, 0], sharex=ax1)
+    ax2 = fig.add_subplot(gs[:, 1])
+
+    ax1.semilogx(freqs, mag, color=TEAL, lw=2.0, label="with a 2-sample delay")
+    ax1.semilogx(freqs, mag0, color=TEAL, lw=1.1, ls="--", alpha=0.6, label="ideal, no delay")
+    ax1.axhline(0, color=SLATE, lw=0.9)
+    ax1.axvline(d["crossover_hz"], color=SLATE, lw=0.9, ls=":")
+    ax1.set_ylabel("loop gain (dB)")
+    ax1.set_ylim(-45, 50)
+    ax1.set_title("Current loop at the 1 kHz design bandwidth", loc="left",
+                  fontsize=12, fontweight="bold", pad=8)
+    ax1.legend(loc="lower left", frameon=False, fontsize=9)
+    ax1.annotate("crossover %.0f Hz" % d["crossover_hz"], xy=(d["crossover_hz"], 0),
+                 xytext=(10, 16), textcoords="offset points", fontsize=9, color=INK)
+    ax1.tick_params(labelbottom=False)
+
+    axp.semilogx(freqs, ph, color=ACCENT, lw=1.9, label="with delay")
+    axp.semilogx(freqs, ph0, color=ACCENT, lw=1.0, ls="--", alpha=0.6, label="ideal")
+    axp.axhline(-180, color=SLATE, lw=0.9, ls="--")
+    axp.axvline(d["crossover_hz"], color=SLATE, lw=0.9, ls=":")
+    axp.set_ylabel("phase (deg)")
+    axp.set_xlabel("frequency (Hz)")
+    axp.set_ylim(-270, -60)
+    axp.text(0.02, 0.06, "phase margin %.0f deg, %.0f deg before the delay"
+             % (d["phase_margin_deg"], d["phase_margin_ideal_deg"]),
+             transform=axp.transAxes, fontsize=9, color=INK, va="bottom")
+    axp.legend(loc="lower left", frameon=False, fontsize=9)
+
+    from focsim import motor as motor_mod, sim
+    colors = {"2207-drone": GREEN, "5065-hub": TEAL, "servo-small": ACCENT}
+    for name, entry in MOTORS.items():
+        mm = motor_mod.get(name)
+        run = sim.sim_current_step(mm, entry["current_loop"]["design_bandwidth_hz"], i_ref=5.0,
+                                   t_end=0.004, delay_samples=2)
+        ax2.plot([p["t"] * 1000 for p in run["trace"]], [p["i"] for p in run["trace"]],
+                 color=colors[name], lw=2.0,
+                 label="%s, %.0f Hz: %.0f%% overshoot"
+                       % (name, entry["current_loop"]["design_bandwidth_hz"],
+                          entry["current_loop"]["overshoot_pct"]))
+    tt = np.linspace(0, 4, 400)
+    tau = 1e3 / (2 * math.pi * 1000.0)
+    ax2.plot(tt, 5 * (1 - np.exp(-tt / tau)), color=SLATE, lw=1.1, ls="--",
+             label="ideal first order, no delay")
+    ax2.axhline(5.0, color=SLATE, lw=0.8, ls=":")
+    ax2.set_xlabel("time (ms)")
+    ax2.set_ylabel("q-axis current (A)")
+    ax2.set_ylim(0, 8)
+    ax2.set_title("Step response, simulated at 20 kHz", loc="left",
+                  fontsize=12, fontweight="bold", pad=8)
+    ax2.legend(loc="lower right", frameon=False, fontsize=8.8)
+    out = os.path.join(ROOT, "results", "current_loop.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
+def fig_sweep():
+    pts = SWEEP["points"]
+    bw = np.array([p["bandwidth_hz"] for p in pts], dtype=float)
+    pm = np.array([p["phase_margin_deg"] if p["phase_margin_deg"] is not None else np.nan for p in pts])
+    ov = np.array([p["overshoot_pct"] if p["overshoot_pct"] is not None else np.nan for p in pts])
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.4, 5.2), dpi=170)
+    ax1.plot(bw, pm, color=TEAL, lw=2.0, marker="o", ms=4)
+    ax1.axhline(45, color=ACCENT, lw=1.1, ls="--")
+    ax1.text(bw[0] + 20, 47, "45 deg", color=ACCENT, fontsize=9)
+    ax1.set_xscale("log")
+    ax1.set_xlabel("current-loop bandwidth (Hz, log)")
+    ax1.set_ylabel("phase margin (deg)")
+    ax1.set_ylim(0, 100)
+    ax1.set_title("The delay eats the margin: 54 deg left at 1 kHz, none by 2.5 kHz",
+                  loc="left", fontsize=12, fontweight="bold", pad=10)
+
+    ax2.plot(bw, ov, color=ACCENT, lw=2.0, marker="o", ms=4)
+    ax2.set_xscale("log")
+    ax2.set_yscale("log")
+    ax2.axhline(10, color=SLATE, lw=1.1, ls="--")
+    ax2.text(bw[0] + 20, 11, "10% overshoot", color=SLATE, fontsize=9)
+    best = MOTORS["2207-drone"]["current_loop"]["max_bandwidth_10pct_overshoot"]["bandwidth_hz"]
+    if best:
+        ax2.axvline(best, color=GREEN, lw=1.2, ls=":")
+        ax2.annotate("%.0f Hz: last design under 10%%" % best, xy=(best, 10),
+                     xytext=(-10, 46), textcoords="offset points", ha="right",
+                     fontsize=9, color=GREEN,
+                     arrowprops=dict(arrowstyle="-", color=GREEN, lw=0.8))
+    ax2.set_xlabel("current-loop bandwidth (Hz, log)")
+    ax2.set_ylabel("simulated overshoot (%, log)")
+    ax2.set_title("Same motor, same delay: the overshoot cliff", loc="left",
+                  fontsize=12, fontweight="bold", pad=10)
+    fig.suptitle("2207 example motor, 5 A step, 20 kHz control rate, two control periods of delay  "
+                 "\u00b7  simulated", x=0.006, ha="left", fontsize=10.5, color=SLATE, y=0.995)
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    out = os.path.join(ROOT, "results", "bandwidth_sweep.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
+def fig_windup():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.4, 5.0), dpi=170)
+    for key, color, label in (("anti_windup", GREEN, "anti-windup on"),
+                              ("windup", ACCENT, "anti-windup off")):
+        tr = WIND[key]["trace"]
+        ax1.plot([p["t"] * 1000 for p in tr], [p["i"] for p in tr], color=color, lw=2.0,
+                 label="%s, %.0f%% overshoot" % (label, WIND[key]["overshoot_pct"] or 0.0))
+        ax2.plot([p["t"] * 1000 for p in tr], [p["v"] for p in tr], color=color, lw=1.6, label=label)
+    ax1.axhline(WIND["i_ref"], color=SLATE, lw=0.9, ls=":")
+    ax1.text(0.15, WIND["i_ref"] + 0.8, "20 A reference", fontsize=9, color=SLATE)
+    ax1.set_xlabel("time (ms)")
+    ax1.set_ylabel("q-axis current (A)")
+    ax1.set_title("20 A step on a small bus: the controller runs out of volts", loc="left",
+                  fontsize=12, fontweight="bold", pad=10)
+    ax1.legend(loc="lower right", frameon=False, fontsize=9)
+
+    ax2.axhline(WIND["vmax"], color=SLATE, lw=1.1, ls="--")
+    ax2.text(0.1, WIND["vmax"] * 0.9, "%.1f V limit (Vdc/sqrt(3))" % WIND["vmax"], fontsize=9, color=SLATE)
+    ax2.axhline(-WIND["vmax"], color=SLATE, lw=1.1, ls="--")
+    ax2.set_xlabel("time (ms)")
+    ax2.set_ylabel("commanded voltage (V)")
+    ax2.set_title("The integrator keeps charging while the output is pinned", loc="left",
+                  fontsize=12, fontweight="bold", pad=10)
+    ax2.legend(loc="lower right", frameon=False, fontsize=9)
+    fig.tight_layout()
+    out = os.path.join(ROOT, "results", "windup.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
+def fig_speed():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.4, 5.0), dpi=170,
+                                   gridspec_kw={"width_ratios": [1.25, 1]})
+    entry = SPEED["motors"]["2207-drone"]
+    tr = entry["trace"]
+    t = [p["t"] * 1000 for p in tr]
+    ax1.plot(t, [p["w"] for p in tr], color=GREEN, lw=2.2)
+    ax1.axhline(SPEED["w_ref"], color=SLATE, lw=0.9, ls=":")
+    ax1.axvline(SPEED["load_step_time"] * 1000, color=SLATE, lw=1.0, ls=":")
+    ax1.text(SPEED["load_step_time"] * 1000 + 6, 12, "0.02 N m load step", fontsize=9, color=SLATE)
+    ax1.set_xlabel("time (ms)")
+    ax1.set_ylabel("speed (rad/s)")
+    ax1.set_ylim(0, 115)
+    ax1.set_title("Speed loop at %.0f Hz: step to 100 rad/s, then a load step"
+                  % entry["speed_bandwidth_hz"], loc="left", fontsize=12,
+                  fontweight="bold", pad=10)
+
+    ax2.plot(t, [p["i"] for p in tr], color=TEAL, lw=1.9)
+    ax2.axhline(10.0, color=ACCENT, lw=1.0, ls="--")
+    ax2.text(6, 10.4, "10 A current limit", fontsize=9, color=ACCENT)
+    ax2.axvline(SPEED["load_step_time"] * 1000, color=SLATE, lw=1.0, ls=":")
+    ax2.set_xlabel("time (ms)")
+    ax2.set_ylabel("q-axis current (A)")
+    ax2.set_title("Current command during the same run", loc="left", fontsize=12,
+                  fontweight="bold", pad=10)
+    fig.tight_layout()
+    out = os.path.join(ROOT, "results", "speed_loop.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
+if __name__ == "__main__":
+    fig_current_loop()
+    fig_sweep()
+    fig_windup()
+    fig_speed()

@@ -1,0 +1,114 @@
+"""Loop design and frequency-domain margins.
+
+The current loop sees one axis of the motor as 1 / (L*s + R). A PI controller with
+
+    Kp = L * wc        Ki = R * wc
+
+cancels the electrical pole and leaves a first-order closed loop with bandwidth wc.
+That is the textbook design, and this module reports what it actually gives once the
+voltage limit, the sampling period and the back-EMF are in the picture.
+
+The speed loop sees the inertia as 1 / (J*s + B), driven by torque kt*iq. The same
+zero-cancellation design applies:
+
+    Kp = J * ws / kt        Ki = B * ws / kt
+"""
+import cmath
+import math
+
+
+def current_pi(motor, bandwidth_hz):
+    wc = 2 * math.pi * bandwidth_hz
+    return {"Kp": motor["L"] * wc, "Ki": motor["R"] * wc, "wc": wc}
+
+
+def speed_pi(motor, bandwidth_hz):
+    ws = 2 * math.pi * bandwidth_hz
+    return {"Kp": motor["J"] * ws / motor["kt"], "Ki": motor["B"] * ws / motor["kt"], "ws": ws}
+
+
+def current_loop(motor, Kp, Ki, s, delay_s=0.0):
+    """Open-loop transfer function C(s) * P(s) for the q axis, back-EMF treated as a disturbance.
+
+    delay_s models the transport delay of a real digital loop: the voltage computed in one
+    control period is applied about 1.5 control periods later (PWM update plus sampling).
+    """
+    loop = (Kp + Ki / s) / (motor["L"] * s + motor["R"])
+    if delay_s:
+        return loop * cmath.exp(-s * delay_s)
+    return loop
+
+
+def speed_loop(motor, Kp, Ki, s, current_bandwidth_hz, delay_s=0.0):
+    """Open loop for the speed controller: PI * (current loop as a first-order lag) * inertia."""
+    wc = 2 * math.pi * current_bandwidth_hz
+    lag = wc / (s + wc)
+    loop = (Kp + Ki / s) * lag * motor["kt"] / (motor["J"] * s + motor["B"])
+    if delay_s:
+        return loop * cmath.exp(-s * delay_s)
+    return loop
+
+
+def margins(tf, f_min=1.0, f_max=200000.0, points=4000):
+    """Phase margin, gain margin and crossover frequency from a numeric sweep of the open loop.
+
+    Returns None for a margin that does not exist in the swept range, which is itself
+    the answer for an unstable design.
+    """
+    freqs = [f_min * (f_max / f_min) ** (i / (points - 1)) for i in range(points)]
+    prev = None
+    gain_cross = None
+    phase_cross = None
+    phase_shift = 0.0
+    last_phase = None
+    for f in freqs:
+        s = 2j * math.pi * f
+        g = tf(s)
+        mag_db = 20 * math.log10(abs(g)) if abs(g) > 0 else -400.0
+        raw = math.degrees(cmath.phase(g))
+        # unwrap: cmath.phase jumps by 360 degrees at the branch cut
+        if last_phase is not None:
+            if raw - last_phase < -180.0:
+                phase_shift += 360.0
+            elif raw - last_phase > 180.0:
+                phase_shift -= 360.0
+        last_phase = raw
+        phase = raw + phase_shift
+        if prev is not None:
+            f0, m0, p0 = prev
+            if gain_cross is None and m0 > 0 >= mag_db:
+                # linear interpolation in log frequency
+                t = m0 / (m0 - mag_db) if m0 != mag_db else 0.0
+                fg = f0 * (f / f0) ** t
+                pg = p0 + (phase - p0) * t
+                gain_cross = (fg, pg + 180.0)
+            if phase_cross is None and p0 > -180.0 >= phase:
+                t = (p0 + 180.0) / (p0 - phase) if p0 != phase else 0.0
+                fg = f0 * (f / f0) ** t
+                mg = m0 + (mag_db - m0) * t
+                phase_cross = (fg, -mg)
+        prev = (f, mag_db, phase)
+    out = {
+        "phase_at_1hz_deg": None,
+        "crossover_hz": gain_cross[0] if gain_cross else None,
+        "phase_margin_deg": gain_cross[1] if gain_cross else None,
+        "gain_margin_db": phase_cross[1] if phase_cross else None,
+        "gain_margin_hz": phase_cross[0] if phase_cross else None,
+    }
+    return out
+
+
+def closed_loop_bandwidth(tf, f_min=0.5, f_max=100000.0, points=6000, drop_db=-3.0):
+    """-3 dB point of |L/(1+L)|, found on a log frequency grid."""
+    best = None
+    for i in range(points):
+        f = f_min * (f_max / f_min) ** (i / (points - 1))
+        s = 2j * math.pi * f
+        L = tf(s)
+        cl = L / (1 + L)
+        mag = 20 * math.log10(abs(cl)) if abs(cl) > 0 else -400.0
+        if mag >= drop_db:
+            best = f
+        else:
+            break
+    return best

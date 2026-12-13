@@ -1,0 +1,82 @@
+"""Check that the browser engine and the Python package agree.
+
+The demo page runs its own copy of the loop in JavaScript so it works with no server.
+This script runs the same parameter sets through both and prints the differences, so
+the page cannot quietly drift away from the CLI.
+
+    python3 tools/parity_check.py
+"""
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from focsim import metrics, motor as motor_mod, sim  # noqa: E402
+
+CASES = [
+    {"motor": "2207-drone", "bandwidthHz": 1000.0, "delaySamples": 2},
+    {"motor": "2207-drone", "bandwidthHz": 500.0, "delaySamples": 2},
+    {"motor": "5065-hub", "bandwidthHz": 800.0, "delaySamples": 2},
+    {"motor": "servo-small", "bandwidthHz": 500.0, "delaySamples": 0},
+    {"motor": "servo-small", "bandwidthHz": 1200.0, "delaySamples": 1},
+]
+
+
+def python_case(c):
+    m = motor_mod.get(c["motor"])
+    run = sim.sim_current_step(m, c["bandwidthHz"], i_ref=5.0, t_end=0.004,
+                               delay_samples=c["delaySamples"])
+    sm = metrics.step_metrics(run["trace"], "i", 5.0)
+    srun = sim.sim_speed_step(m, c["bandwidthHz"], c["bandwidthHz"] / 10.0, w_ref=100.0,
+                              t_end=0.30, i_max=10.0, load_torque_step=0.02,
+                              load_step_time=0.15, delay_samples=c["delaySamples"])
+    ss = metrics.step_metrics([p for p in srun["trace"] if p["t"] <= 0.15], "w", 100.0)
+    return {
+        "riseS": sm["rise_s"], "overshootPct": sm["overshoot_pct"],
+        "finalI": sm["final"], "speedRiseS": ss["rise_s"],
+        "speedFinal": ss["final"], "speedOvershootPct": ss["overshoot_pct"],
+    }
+
+
+def js_cases(cases):
+    payload = []
+    for c in cases:
+        m = motor_mod.get(c["motor"])
+        payload.append(dict(c, R=m["R"], L=m["L"], ke=m["ke"], J=m["J"], B=m["B"],
+                            vmax=m["vmax"]))
+    script = os.path.join(ROOT, "tools", "parity_node.js")
+    out = subprocess.check_output(["node", script, json.dumps(payload)], text=True)
+    return json.loads(out)
+
+
+def main():
+    py = [python_case(c) for c in CASES]
+    js = js_cases(CASES)
+    worst = 0.0
+    print("%-13s %6s %5s | %-22s | %-22s" % ("motor", "bw", "dly", "python rise/over", "js rise/over"))
+    for c, p, j in zip(CASES, py, js):
+        for key in ("riseS", "speedRiseS"):
+            a, b = p[key], j[key]
+            if a is None and b is None:
+                continue
+            rel = abs((a or 0) - (b or 0)) / max(abs(a or 1e-9), 1e-12)
+            worst = max(worst, rel)
+        for key in ("overshootPct", "speedOvershootPct"):
+            worst = max(worst, abs(p[key] - j[key]) / 100.0)
+        for key in ("finalI", "speedFinal"):
+            worst = max(worst, abs(p[key] - j[key]) / max(abs(p[key]), 1e-9))
+        print("%-13s %6.0f %5d | %8.1f us %6.1f %%   | %8.1f us %6.1f %%" % (
+            c["motor"], c["bandwidthHz"], c["delaySamples"],
+            (p["riseS"] or 0) * 1e6, p["overshootPct"],
+            (j["riseS"] or 0) * 1e6, j["overshootPct"]))
+    print("\nworst relative difference: %.3e" % worst)
+    ok = worst < 2e-3
+    print("parity:", "OK" if ok else "MISMATCH")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

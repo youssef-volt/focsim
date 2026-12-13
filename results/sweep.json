@@ -1,0 +1,98 @@
+{
+ "motor": "2207-drone",
+ "vmax": 9.699484522385713,
+ "delay_s": 0.0001,
+ "points": [
+  {
+   "bandwidth_hz": 100,
+   "phase_margin_deg": 86.39999697263129,
+   "overshoot_pct": 0.0,
+   "rise_s": 0.0032500000000000003,
+   "peak_current_a": 4.640791753041738
+  },
+  {
+   "bandwidth_hz": 200,
+   "phase_margin_deg": 82.79999584287755,
+   "overshoot_pct": 0.0,
+   "rise_s": 0.0014999999999999998,
+   "peak_current_a": 4.980905858967243
+  },
+  {
+   "bandwidth_hz": 300,
+   "phase_margin_deg": 79.19998933875118,
+   "overshoot_pct": 0.0,
+   "rise_s": 0.0009,
+   "peak_current_a": 4.998843626335216
+  },
+  {
+   "bandwidth_hz": 400,
+   "phase_margin_deg": 75.59999660220396,
+   "overshoot_pct": 0.0,
+   "rise_s": 0.00055,
+   "peak_current_a": 4.999819935846498
+  },
+  {
+   "bandwidth_hz": 500,
+   "phase_margin_deg": 71.99999574503137,
+   "overshoot_pct": 0.0,
+   "rise_s": 0.00035000000000000005,
+   "peak_current_a": 4.999936873650745
+  },
+  {
+   "bandwidth_hz": 600,
+   "phase_margin_deg": 68.39998311167867,
+   "overshoot_pct": 1.769692860234908,
+   "rise_s": 0.00025,
+   "peak_current_a": 5.088484643011745
+  },
+  {
+   "bandwidth_hz": 700,
+   "phase_margin_deg": 64.79997582534887,
+   "overshoot_pct": 8.052236351025872,
+   "rise_s": 0.0002,
+   "peak_current_a": 5.402611817551294
+  },
+  {
+   "bandwidth_hz": 800,
+   "phase_margin_deg": 61.1999950975211,
+   "overshoot_pct": 15.35083903456714,
+   "rise_s": 0.00015,
+   "peak_current_a": 5.767541951728357
+  },
+  {
+   "bandwidth_hz": 1000,
+   "phase_margin_deg": 53.999979184343644,
+   "overshoot_pct": 31.480237956513957,
+   "rise_s": 0.00010000000000000002,
+   "peak_current_a": 6.574011897825698
+  },
+  {
+   "bandwidth_hz": 1200,
+   "phase_margin_deg": 46.799978456773204,
+   "overshoot_pct": 49.79083138661524,
+   "rise_s": 0.00010000000000000002,
+   "peak_current_a": 7.489541569330762
+  },
+  {
+   "bandwidth_hz": 1500,
+   "phase_margin_deg": 35.999996314282754,
+   "overshoot_pct": 73.19637758684341,
+   "rise_s": 5.000000000000002e-05,
+   "peak_current_a": 8.65981887934217
+  },
+  {
+   "bandwidth_hz": 2000,
+   "phase_margin_deg": 17.999939387688244,
+   "overshoot_pct": 280.9391174368528,
+   "rise_s": 5.000000000000002e-05,
+   "peak_current_a": 19.04695587184264
+  },
+  {
+   "bandwidth_hz": 2500,
+   "phase_margin_deg": -9.460417331297322e-05,
+   "overshoot_pct": 322.734809976578,
+   "rise_s": 5.000000000000002e-05,
+   "peak_current_a": 21.1367404988289
+  }
+ ]
+}

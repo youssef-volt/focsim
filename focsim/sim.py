@@ -1,0 +1,112 @@
+"""Discrete-time simulation of the two loops.
+
+The controller runs at the PWM rate (zero-order hold). The electrical plant is
+integrated with smaller steps than the control period, because with a 45 uH
+winding one control period is already a few electrical time constants.
+
+What is in the model: winding R and L, back-EMF, the voltage limit of space-vector
+modulation, the current limit, PI control with optional anti-windup, inertia and
+viscous friction, and a load torque step.
+
+What is not in the model: PWM ripple, dead time, magnetic saturation, cross
+coupling between the d and q axes, sensor noise and delay, temperature. The point
+is to size and sanity-check gains, not to predict a real current waveform.
+"""
+import math
+
+from . import loops
+
+
+def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup):
+    """One PI update with conditional integration. Returns (voltage, integrator)."""
+    trial = integ + Ki * Ts * err
+    v = Kp * err + trial
+    if v > vmax or v < -vmax:
+        v = vmax if v > 0 else -vmax
+        if anti_windup and (err > 0) == (v > 0):
+            trial = integ          # do not keep charging an integrator that is already at the stop
+    return v, trial
+
+
+def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
+                     substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
+                     delay_samples=2):
+    """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject."""
+    Ts = 1.0 / fsw
+    dt = Ts / substeps
+    pi = loops.current_pi(motor, bandwidth_hz)
+    Kp, Ki = pi["Kp"], pi["Ki"]
+    vmax = motor["vmax"] if vmax is None else vmax
+    bemf = motor["ke"] * wm
+    i = i_start
+    integ = 0.0
+    t = 0.0
+    trace = []
+    vq = [0.0] * max(0, int(delay_samples))
+    for _ in range(int(round(t_end / Ts))):
+        err = i_ref - i
+        v_cmd, integ = _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup)
+        if vq:
+            vq.append(v_cmd)
+            v = vq.pop(0)
+        else:
+            v = v_cmd
+        for _ in range(substeps):
+            i += (v - motor["R"] * i - bemf) / motor["L"] * dt
+            t += dt
+        trace.append({"t": round(t, 7), "i": i, "v": v})
+    return {"bandwidth_hz": bandwidth_hz, "Kp": Kp, "Ki": Ki, "i_ref": i_ref,
+            "anti_windup": anti_windup, "fsw": fsw, "vmax": vmax,
+            "delay_samples": delay_samples, "trace": trace}
+
+
+def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
+                   t_end=0.30, fsw=20000.0, substeps=40, i_max=10.0,
+                   load_torque_step=0.0, load_step_time=0.15, anti_windup=True, vmax=None,
+                   delay_samples=2):
+    """Cascade: speed PI -> iq reference -> current PI -> voltage. Speed loop runs at fsw/10."""
+    Ts = 1.0 / fsw
+    dt = Ts / substeps
+    ci = loops.current_pi(motor, current_bandwidth_hz)
+    si = loops.speed_pi(motor, speed_bandwidth_hz)
+    vmax = motor["vmax"] if vmax is None else vmax
+    wm = 0.0
+    i = 0.0
+    i_integ = 0.0
+    w_integ = 0.0
+    t = 0.0
+    load = 0.0
+    trace = []
+    vq = [0.0] * max(0, int(delay_samples))
+    slow = 10
+    for k in range(int(round(t_end / Ts))):
+        if k % slow == 0:
+            err_w = w_ref - wm
+            w_integ += si["Ki"] * (Ts * slow) * err_w
+            iq_ref = si["Kp"] * err_w + w_integ
+            if iq_ref > i_max:
+                iq_ref = i_max
+                if err_w > 0:
+                    w_integ -= si["Ki"] * (Ts * slow) * err_w
+            elif iq_ref < -i_max:
+                iq_ref = -i_max
+                if err_w < 0:
+                    w_integ -= si["Ki"] * (Ts * slow) * err_w
+        if t >= load_step_time:
+            load = load_torque_step
+        err_i = iq_ref - i
+        v_cmd, i_integ = _pi_step(err_i, i_integ, ci["Kp"], ci["Ki"], Ts, vmax, anti_windup)
+        if vq:
+            vq.append(v_cmd)
+            v = vq.pop(0)
+        else:
+            v = v_cmd
+        for _ in range(substeps):
+            i += (v - motor["R"] * i - motor["ke"] * wm) / motor["L"] * dt
+            wm += (motor["kt"] * i - motor["B"] * wm - load) / motor["J"] * dt
+            t += dt
+        trace.append({"t": round(t, 7), "w": wm, "i": i, "v": v, "load": load})
+    return {"current_bandwidth_hz": current_bandwidth_hz,
+            "speed_bandwidth_hz": speed_bandwidth_hz,
+            "w_ref": w_ref, "i_max": i_max, "load_torque_step": load_torque_step,
+            "trace": trace}

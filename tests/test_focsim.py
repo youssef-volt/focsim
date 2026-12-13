@@ -1,0 +1,92 @@
+"""Tests that run without pytest: python3 tests/test_focsim.py"""
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from focsim import loops, metrics, motor as motor_mod, sim
+
+fails = []
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        fails.append("%s %s" % (name, detail))
+        print("FAIL", name, detail)
+    else:
+        print("ok  ", name)
+
+
+m = motor_mod.get("2207-drone")
+
+# 1. the textbook design really lands on the requested bandwidth
+for bw in (200.0, 1000.0, 2000.0):
+    ci = loops.current_pi(m, bw)
+    tf = lambda s, ci=ci: loops.current_loop(m, ci["Kp"], ci["Ki"], s)
+    got = loops.closed_loop_bandwidth(tf)
+    check("bandwidth %g Hz" % bw, abs(got - bw) / bw < 0.05, "got %.1f" % got)
+
+# 2. zero cancellation leaves a 90 degree phase margin, so the loop is never marginal
+ci = loops.current_pi(m, 1000.0)
+delay = 2.0 / 20000.0
+tf = lambda s: loops.current_loop(m, ci["Kp"], ci["Ki"], s)
+tf_d = lambda s: loops.current_loop(m, ci["Kp"], ci["Ki"], s, delay_s=delay)
+mi = loops.margins(tf)
+mi_d = loops.margins(tf_d)
+check("phase margin near 90", abs(mi["phase_margin_deg"] - 90.0) < 2.0, str(mi["phase_margin_deg"]))
+# a first-order plant with a PI has -90 degrees of phase asymptotically, so the
+# classic gain margin is infinite; the phase margin is the whole story here
+check("gain margin absent as expected", mi["gain_margin_db"] is None, str(mi["gain_margin_db"]))
+check("delay costs phase margin", 40.0 < mi_d["phase_margin_deg"] < mi["phase_margin_deg"],
+      "%.1f vs %.1f" % (mi_d["phase_margin_deg"], mi["phase_margin_deg"]))
+
+# 3. the simulated step reaches the reference and stays there
+run = sim.sim_current_step(m, 1000.0, i_ref=5.0, t_end=0.004)
+sm = metrics.step_metrics(run["trace"], "i", 5.0)
+check("current step settles", abs(sm["error"]) < 0.02 * 5.0, "err %.3f" % sm["error"])
+check("rise time in a plausible range", 0.00005 < sm["rise_s"] < 0.002, "%.6f" % sm["rise_s"])
+# with two control periods of delay the 1 kHz design overshoots well above the
+# ideal first-order response; that is the point of the tool, so pin the range
+check("delay makes the step overshoot", 5.0 < sm["overshoot_pct"] < 45.0, "%.2f" % sm["overshoot_pct"])
+
+# 4. voltage limit is respected
+vmax = m["vmax"]
+check("voltage limit respected", all(abs(p["v"]) <= vmax + 1e-9 for p in run["trace"]),
+      str(max(abs(p["v"]) for p in run["trace"])))
+
+# 5. windup is visible: without anti-windup the overshoot is larger
+hard = sim.sim_current_step(m, 2000.0, i_ref=20.0, t_end=0.006, anti_windup=True)
+windy = sim.sim_current_step(m, 2000.0, i_ref=20.0, t_end=0.006, anti_windup=False)
+o_anti = metrics.step_metrics(hard["trace"], "i", 20.0)["overshoot_pct"]
+o_wind = metrics.step_metrics(windy["trace"], "i", 20.0)["overshoot_pct"]
+check("anti-windup cuts overshoot", o_anti < o_wind, "%.1f vs %.1f" % (o_anti, o_wind))
+
+# 6. speed loop tracks a step and rejects a load step
+srun = sim.sim_speed_step(m, 1000.0, 100.0, w_ref=100.0, t_end=0.30, i_max=10.0,
+                          load_torque_step=0.02, load_step_time=0.15)
+before = [p for p in srun["trace"] if p["t"] <= 0.15]
+ss = metrics.step_metrics(before, "w", 100.0)
+check("speed step reaches reference", abs(ss["error"]) < 2.0, "err %.2f rad/s" % ss["error"])
+dip = metrics.disturbance_dip(srun["trace"], "w", 100.0, 0.15)
+check("load step is rejected", dip["recovery_s"] is not None and dip["recovery_s"] < 0.2,
+      str(dip["recovery_s"]))
+
+# 7. a hopeless design is reported, not hidden: high bandwidth against a slow plant
+slow = motor_mod.get("servo-small")
+ci_fast = loops.current_pi(slow, 20000.0)
+tf_fast = lambda s: loops.current_loop(slow, ci_fast["Kp"], ci_fast["Ki"], s)
+check("absurd bandwidth still returns a number", loops.closed_loop_bandwidth(tf_fast) is not None)
+
+# 8. the overshoot cliff: a higher bandwidth must not be quieter than a lower one
+lo = sim.sim_current_step(m, 500.0, i_ref=5.0, t_end=0.004, delay_samples=2)
+hi = sim.sim_current_step(m, 2000.0, i_ref=5.0, t_end=0.004, delay_samples=2)
+o_lo = metrics.step_metrics(lo["trace"], "i", 5.0)["overshoot_pct"]
+o_hi = metrics.step_metrics(hi["trace"], "i", 5.0)["overshoot_pct"]
+check("higher bandwidth rings more", o_hi > o_lo + 20.0, "%.1f vs %.1f" % (o_hi, o_lo))
+
+print()
+if fails:
+    print("%d failure(s)" % len(fails))
+    sys.exit(1)
+print("all tests passed")

@@ -1,0 +1,242 @@
+"""Command line: design the loops, run the checks, write the result files.
+
+    python3 -m focsim design          # print the design table for the example motors
+    python3 -m focsim report          # write results/*.json and results/design.md
+"""
+import argparse
+import json
+import os
+
+from . import loops, metrics, motor as motor_mod, sim
+
+# Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
+# speed loop ten times slower. Both stay well under the 20 kHz control rate.
+CURRENT_BW_HZ = {"2207-drone": 1000.0, "5065-hub": 800.0, "servo-small": 500.0}
+SPEED_BW_RATIO = 10.0
+FSW_HZ = 20000.0
+DELAY_SAMPLES = 2.0          # control periods of transport delay, see loops.current_loop
+OVERSHOOT_TARGET_PCT = 10.0
+
+
+def max_bandwidth_with_overshoot(motor, limit_pct=OVERSHOOT_TARGET_PCT, top_hz=2500.0, step_hz=50.0):
+    """Highest simulated bandwidth whose step response stays under an overshoot limit.
+
+    This is a simulated result, not an analytic one: it includes the sampling, the
+    transport delay and the voltage limit exactly as the rest of the tool does.
+    """
+    best = None
+    bw = 50.0
+    while bw <= top_hz:
+        run = sim.sim_current_step(motor, bw, i_ref=5.0, t_end=0.004, fsw=FSW_HZ,
+                                   delay_samples=int(DELAY_SAMPLES))
+        sm = metrics.step_metrics(run["trace"], "i", 5.0)
+        if (sm.get("overshoot_pct") or 0.0) <= limit_pct:
+            best = bw
+        bw += step_hz
+    if best is None:
+        return {"bandwidth_hz": None, "voltage_limited": None}
+    run = sim.sim_current_step(motor, best, i_ref=5.0, t_end=0.004, fsw=FSW_HZ,
+                               delay_samples=int(DELAY_SAMPLES))
+    peak = max(abs(p["v"]) for p in run["trace"])
+    return {"bandwidth_hz": best, "voltage_limited": peak >= motor["vmax"] - 1e-9}
+
+
+def design_one(name, current_bw=None):
+    m = motor_mod.get(name)
+    wc = CURRENT_BW_HZ.get(name, 800.0) if current_bw is None else current_bw
+    delay_s = DELAY_SAMPLES / FSW_HZ
+    ci = loops.current_pi(m, wc)
+    tf_ideal = lambda s: loops.current_loop(m, ci["Kp"], ci["Ki"], s)
+    tf_i = lambda s: loops.current_loop(m, ci["Kp"], ci["Ki"], s, delay_s=delay_s)
+    mi = loops.margins(tf_i)
+    mi_ideal = loops.margins(tf_ideal)
+    bw_i = loops.closed_loop_bandwidth(tf_i)
+
+    run = sim.sim_current_step(m, wc, i_ref=5.0, t_end=0.004, fsw=FSW_HZ,
+                               delay_samples=int(DELAY_SAMPLES))
+    sm = metrics.step_metrics(run["trace"], "i", 5.0)
+    peak_v = max(abs(p["v"]) for p in run["trace"])
+
+    ws = wc / SPEED_BW_RATIO
+    si = loops.speed_pi(m, ws)
+    tf_s = lambda s: loops.speed_loop(m, si["Kp"], si["Ki"], s, wc, delay_s=delay_s)
+    ms = loops.margins(tf_s)
+    bw_s = loops.closed_loop_bandwidth(tf_s)
+
+    w_ref = 100.0
+    srun = sim.sim_speed_step(m, wc, ws, w_ref=w_ref, t_end=0.30, i_max=10.0,
+                              load_torque_step=0.02, load_step_time=0.15, fsw=FSW_HZ,
+                              delay_samples=int(DELAY_SAMPLES))
+    ss = metrics.step_metrics([p for p in srun["trace"] if p["t"] <= 0.15], "w", w_ref)
+    dip = metrics.disturbance_dip(srun["trace"], "w", w_ref, 0.15)
+
+    return {
+        "name": name,
+        "label": m["label"],
+        "motor": {k: m[k] for k in ("R_ohm", "L_uh", "ke", "J_kgm2", "B_nms", "vdc_v", "pole_pairs")},
+        "vmax_v": m["vmax"],
+        "current_loop": {
+            "design_bandwidth_hz": wc,
+            "Kp_v_per_a": ci["Kp"],
+            "Ki_v_per_a_s": ci["Ki"],
+            "predicted_bandwidth_hz": bw_i,
+            "phase_margin_ideal_deg": mi_ideal["phase_margin_deg"],
+            "phase_margin_deg": mi["phase_margin_deg"],
+            "gain_margin_db": mi["gain_margin_db"],
+            "crossover_hz": mi["crossover_hz"],
+            "delay_s": delay_s,
+            "rise_s": sm.get("rise_s"),
+            "overshoot_pct": sm.get("overshoot_pct"),
+            "settling_s": sm.get("settling_s"),
+            "final_error_a": sm.get("error"),
+            "peak_voltage_v": peak_v,
+            "voltage_limited": peak_v >= m["vmax"] - 1e-9,
+            "max_bandwidth_10pct_overshoot": max_bandwidth_with_overshoot(m),
+        },
+        "speed_loop": {
+            "design_bandwidth_hz": ws,
+            "Kp_a_per_rad_s": si["Kp"],
+            "Ki_a_per_rad": si["Ki"],
+            "predicted_bandwidth_hz": bw_s,
+            "phase_margin_deg": ms["phase_margin_deg"],
+            "gain_margin_db": ms["gain_margin_db"],
+            "rise_s": ss.get("rise_s"),
+            "overshoot_pct": ss.get("overshoot_pct"),
+            "settling_s": ss.get("settling_s"),
+            "load_dip_pct": dip.get("dip_pct"),
+            "load_recovery_s": dip.get("recovery_s"),
+        },
+    }
+
+
+def cmd_design(args):
+    rows = [design_one(n) for n in motor_mod.EXAMPLES]
+    print("%-13s %7s %8s %8s %8s %8s %7s %8s %9s" %
+          ("motor", "bw Hz", "Kp", "Ki", "PM ideal", "PM real", "over %", "max bw", "speed bw"))
+    for r in rows:
+        c = r["current_loop"]
+        print("%-13s %7.0f %8.4f %8.1f %8.1f %8.1f %7.1f %8.0f %9.0f" % (
+            r["name"], c["design_bandwidth_hz"], c["Kp_v_per_a"], c["Ki_v_per_a_s"],
+            c["phase_margin_ideal_deg"] or 0.0, c["phase_margin_deg"] or 0.0,
+            c["overshoot_pct"] or 0.0, c["max_bandwidth_10pct_overshoot"]["bandwidth_hz"] or 0.0,
+            r["speed_loop"]["predicted_bandwidth_hz"] or 0.0))
+    return rows
+
+
+def cmd_report(args):
+    out = args.out
+    os.makedirs(out, exist_ok=True)
+    rows = [design_one(n) for n in motor_mod.EXAMPLES]
+    with open(os.path.join(out, "design.json"), "w") as fh:
+        json.dump({"convention": {
+            "ke": "V per mechanical rad/s", "kt": "= ke, N*m/A", "iq": "peak phase current, A",
+            "vmax": "Vdc/sqrt(3), space-vector linear limit", "control_rate_hz": FSW_HZ,
+            "speed_loop_rate_hz": FSW_HZ / 10.0, "delay_samples": DELAY_SAMPLES,
+            "overshoot_target_pct": OVERSHOOT_TARGET_PCT,
+        }, "motors": rows}, fh, indent=1)
+
+    # windup: same motor, pushed hard enough that the voltage limit bites
+    m = motor_mod.get("2207-drone")
+    # a 20 A step on a small bus: 8.5 V DC gives a 4.9 V space-vector limit, and the
+    # controller asks for more than that for the first fraction of a millisecond
+    wind = {"i_ref": 20.0, "vmax": 4.9, "bandwidth_hz": 1000.0,
+            "bus_note": "8.5 V bus, so Vdc/sqrt(3) = 4.9 V"}
+    for anti in (True, False):
+        run = sim.sim_current_step(m, wind["bandwidth_hz"], i_ref=20.0, t_end=0.004,
+                                   anti_windup=anti, vmax=wind["vmax"],
+                                   fsw=FSW_HZ, delay_samples=int(DELAY_SAMPLES))
+        sm = metrics.step_metrics(run["trace"], "i", 20.0)
+        wind["anti_windup" if anti else "windup"] = {
+            "trace": [{"t": p["t"], "i": p["i"], "v": p["v"]} for p in run["trace"][::2]],
+            "overshoot_pct": sm.get("overshoot_pct"),
+            "settling_s": sm.get("settling_s"),
+            "rise_s": sm.get("rise_s"),
+        }
+    with open(os.path.join(out, "windup.json"), "w") as fh:
+        json.dump(wind, fh, indent=1)
+
+    # bandwidth sweep on the same motor: where the loop stops being well behaved
+    sweep = {"motor": "2207-drone", "vmax": m["vmax"], "delay_s": DELAY_SAMPLES / FSW_HZ, "points": []}
+    for bw in (100, 200, 300, 400, 500, 600, 700, 800, 1000, 1200, 1500, 2000, 2500):
+        ci = loops.current_pi(m, bw)
+        tf = lambda s, ci=ci: loops.current_loop(m, ci["Kp"], ci["Ki"], s, delay_s=sweep["delay_s"])
+        mi = loops.margins(tf)
+        run = sim.sim_current_step(m, bw, i_ref=5.0, t_end=0.004, fsw=FSW_HZ,
+                                   delay_samples=int(DELAY_SAMPLES))
+        sm = metrics.step_metrics(run["trace"], "i", 5.0)
+        sweep["points"].append({
+            "bandwidth_hz": bw,
+            "phase_margin_deg": mi["phase_margin_deg"],
+            "overshoot_pct": sm.get("overshoot_pct"),
+            "rise_s": sm.get("rise_s"),
+            "peak_current_a": max(p["i"] for p in run["trace"]),
+        })
+    with open(os.path.join(out, "sweep.json"), "w") as fh:
+        json.dump(sweep, fh, indent=1)
+
+    # speed loop traces, downsampled for storage
+    # the figure shows the 2207 only: the hub motor has so much inertia that a 100 rad/s
+    # step takes most of a second, and one time axis cannot show both honestly
+    speed = {"w_ref": 100.0, "load_step_time": 0.15, "motors": {}}
+    for name in ("2207-drone",):
+        mm = motor_mod.get(name)
+        wc = CURRENT_BW_HZ[name]
+        ws = wc / SPEED_BW_RATIO
+        run = sim.sim_speed_step(mm, wc, ws, w_ref=100.0, t_end=0.30, i_max=10.0,
+                                 load_torque_step=0.02, load_step_time=0.15, fsw=FSW_HZ,
+                                 delay_samples=int(DELAY_SAMPLES))
+        speed["motors"][name] = {
+            "speed_bandwidth_hz": ws,
+            "trace": [{"t": p["t"], "w": p["w"], "i": p["i"]} for p in run["trace"][::10]],
+        }
+    with open(os.path.join(out, "speed_step.json"), "w") as fh:
+        json.dump(speed, fh, indent=1)
+
+    with open(os.path.join(out, "design.md"), "w") as fh:
+        fh.write("# focsim design report\n\n")
+        fh.write("Generated by `python3 -m focsim report`. Simulation, not measurement: no bench, "
+                 "no drive, no motor was run. Motor parameters are example sets, not measurements.\n\n")
+        fh.write("Current loop is designed for zero cancellation (Kp = L*wc, Ki = R*wc). "
+                 "The delay column is two 20 kHz control periods, i.e. 100 us.\n\n")
+        fh.write("| motor | R (mOhm) | L (uH) | ke | Vdc | bw | Kp | Ki | PM ideal | PM with delay | "
+                 "rise | overshoot | max bw at %d%% overshoot | speed bw | load dip |\n" % OVERSHOOT_TARGET_PCT)
+        fh.write("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+        for r in rows:
+            c, s = r["current_loop"], r["speed_loop"]
+            fh.write("| %s | %.0f | %.0f | %.4f | %.0f | %.0f Hz | %.4f | %.1f | %s | %s | %s | %.1f%% | %s | %.0f Hz | %s |\n" % (
+                r["label"], r["motor"]["R_ohm"] * 1000, r["motor"]["L_uh"], r["motor"]["ke"],
+                r["motor"]["vdc_v"], c["design_bandwidth_hz"], c["Kp_v_per_a"], c["Ki_v_per_a_s"],
+                ("%.1f deg" % c["phase_margin_ideal_deg"]) if c["phase_margin_ideal_deg"] else "none",
+                ("%.1f deg" % c["phase_margin_deg"]) if c["phase_margin_deg"] else "none",
+                ("%.0f us" % (c["rise_s"] * 1e6)) if c["rise_s"] else "n/a",
+                c["overshoot_pct"] or 0.0,
+                ("%.0f Hz%s" % (c["max_bandwidth_10pct_overshoot"]["bandwidth_hz"],
+                                " (voltage limited)" if c["max_bandwidth_10pct_overshoot"]["voltage_limited"] else ""))
+                if c["max_bandwidth_10pct_overshoot"]["bandwidth_hz"] else "none",
+                s["design_bandwidth_hz"],
+                ("%.1f%%" % s["load_dip_pct"]) if s["load_dip_pct"] is not None else "n/a"))
+        fh.write("\nEvery number above is a simulation output.\n")
+    print("wrote", out)
+    for r in rows:
+        c = r["current_loop"]
+        print(r["name"], "PM", round(c["phase_margin_deg"] or 0, 1),
+              "rise_us", round((c["rise_s"] or 0) * 1e6, 1),
+              "over", round(c["overshoot_pct"] or 0, 1),
+              "max_bw", c["max_bandwidth_10pct_overshoot"])
+    return rows
+
+
+def main():
+    p = argparse.ArgumentParser(prog="focsim")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("design", help="print the loop design table")
+    d.set_defaults(func=cmd_design)
+    r = sub.add_parser("report", help="write the result files")
+    r.add_argument("--out", default="results")
+    r.set_defaults(func=cmd_report)
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
