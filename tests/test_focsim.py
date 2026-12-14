@@ -275,6 +275,27 @@ check("a longer tracking time constant overshoots more",
 check("very short tracking looks like conditional integration", overs[0] < 0.5,
       "%.1f%%" % overs[0])
 
+# 29a. clamping the current lowers the peak and holds the current at the limit
+m20b = motor_mod.get("2207-drone")
+free_run = sim.sim_current_step(m20b, 1000.0, i_ref=20.0, t_end=0.004, vmax=4.9,
+                                anti_windup="backcalc")
+clamped = sim.sim_current_step(m20b, 1000.0, i_ref=20.0, t_end=0.004, vmax=4.9,
+                               anti_windup="backcalc", current_limit_a=10.0)
+peak_free = max(p["i"] for p in free_run["trace"])
+peak_clamped = max(p["i"] for p in clamped["trace"])
+check("clamping the current lowers the peak", peak_clamped < peak_free,
+      "%.2f vs %.2f A" % (peak_clamped, peak_free))
+check("the clamped run settles on the limit", abs(clamped["trace"][-1]["i"] - 10.0) < 0.05,
+      "%.3f A" % clamped["trace"][-1]["i"])
+
+# 29b. and it cannot beat the physical bound: the winding integrates vmax*Td/L during the delay
+bound = sim.unavoidable_overshoot_a(m20b, vmax=4.9, delay_samples=2, fsw=20000.0)
+check("the bound is vmax*Td/L", abs(bound - 4.9 * (2 / 20000.0) / m20b["L"]) < 1e-9, "%.2f A" % bound)
+check("the clamped peak stays inside limit + bound", peak_clamped <= 10.0 + bound + 0.05,
+      "%.2f vs %.2f A" % (peak_clamped, 10.0 + bound))
+check("the clamped peak is not far below the bound either", peak_clamped > 10.0 + 0.5 * bound,
+      "%.2f A" % peak_clamped)
+
 # 29. the trace carries the integrator, so the figure can show what it does
 check("the current trace records the integrator",
       all("u" in p for p in run["trace"]) and len(run["trace"]) > 10)

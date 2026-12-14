@@ -37,6 +37,7 @@ GRID = "#e6eaee"
 TEAL = "#0b7285"
 ACCENT = "#e8590c"
 GREEN = "#2f7d4f"
+VIOLET = "#7048e8"
 
 plt.rcParams.update({
     "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
@@ -202,6 +203,17 @@ def fig_windup():
                                                           (w["settling_s"] or 0.0) * 1000))
         ax2.plot([p["t"] * 1000 for p in tr], [p["u"] for p in tr], color=color, lw=1.8, ls=ls,
                  label=label)
+    if WIND.get("clamped"):
+        cl = WIND["clamped"]
+        ax1.plot([p["t"] * 1000 for p in cl["trace"]], [p["i"] for p in cl["trace"]],
+                 color=VIOLET, lw=2.0, ls="--",
+                 label="back-calculation + a %.0f A current clamp: peak %.1f A, holds %.1f A"
+                       % (cl["limit_a"], cl["peak_a"], cl["final_a"]))
+        ax1.axhline(cl["limit_a"], color=VIOLET, lw=0.9, ls=":")
+        ax1.text(2.6, cl["limit_a"] + 0.6, "%.0f A limit" % cl["limit_a"], fontsize=8.5,
+                 color=VIOLET)
+        ax2.plot([p["t"] * 1000 for p in cl["trace"]], [p["u"] for p in cl["trace"]],
+                 color=VIOLET, lw=1.8, ls="--", label="with a current clamp")
     ax1.axhline(WIND["i_ref"], color=SLATE, lw=0.9, ls=":")
     ax1.text(0.15, WIND["i_ref"] + 0.8, "20 A reference", fontsize=9, color=SLATE)
     ax1.set_xlabel("time (ms)")

@@ -17,6 +17,21 @@ import math
 from . import loops
 
 
+def unavoidable_overshoot_a(motor, vmax=None, delay_samples=2, fsw=20000.0):
+    """How far past a current limit the current can run before any controller can react.
+
+    With the voltage at the rail for the transport delay, the winding integrates V/L for that long:
+
+        di = vmax * Td / L
+
+    No loop, however fast, can do better than that, because the voltage that was computed before the
+    current arrived is the voltage being applied. It is the number that decides whether a current
+    limit is a limit or a hope.
+    """
+    vmax = motor["vmax"] if vmax is None else vmax
+    return vmax * (delay_samples / fsw) / motor["L"]
+
+
 def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
     """One PI update. Returns (voltage, integrator).
 
@@ -41,7 +56,7 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
                      delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
-                     tracking_s=None):
+                     tracking_s=None, current_limit_a=None):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -80,6 +95,13 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
         err = i_ref - i_meas
         v_cmd, integ = _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup,
                                 tracking_s if tracking_s is not None else Kp / Ki)
+        if current_limit_a is not None:
+            # hold the voltage where the current stops rising; the integrator keeps its own state, so
+            # the loop recovers as soon as the current is back under the limit
+            if i_meas > current_limit_a:
+                v_cmd = min(v_cmd, motor["R"] * current_limit_a + bemf)
+            elif i_meas < -current_limit_a:
+                v_cmd = max(v_cmd, motor["R"] * -current_limit_a + bemf)
         if vq:
             vq.append(v_cmd)
             v = vq.pop(0)
@@ -92,6 +114,7 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
     return {"bandwidth_hz": bandwidth_hz, "Kp": Kp, "Ki": Ki, "i_ref": i_ref,
             "anti_windup": anti_windup, "fsw": fsw, "vmax": vmax,
             "delay_samples": delay_samples, "noise_a": noise_a, "filter_hz": filter_hz,
+            "current_limit_a": current_limit_a,
             "trace": trace}
 
 

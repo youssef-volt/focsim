@@ -269,6 +269,24 @@ def cmd_report(args):
             "rise_s": sm.get("rise_s"),
             "peak_a": max(p["i"] for p in run["trace"]),
         }
+    # the current clamp: what it can and cannot do, against the physical bound vmax*Td/L
+    bound = sim.unavoidable_overshoot_a(m, vmax=wind["vmax"], delay_samples=int(DELAY_SAMPLES),
+                                        fsw=FSW_HZ)
+    clamped = sim.sim_current_step(m, wind["bandwidth_hz"], i_ref=20.0, t_end=0.004,
+                                   anti_windup="backcalc", tracking_s=tt_unit, vmax=wind["vmax"],
+                                   current_limit_a=10.0, fsw=FSW_HZ,
+                                   delay_samples=int(DELAY_SAMPLES))
+    csm = metrics.step_metrics(clamped["trace"], "i", 20.0)
+    wind["clamped"] = {
+        "i_ref": 20.0, "limit_a": 10.0,
+        "trace": [{"t": p["t"], "i": p["i"], "v": p["v"], "u": p["u"]}
+                  for p in clamped["trace"][::2]],
+        "peak_a": max(p["i"] for p in clamped["trace"]),
+        "final_a": clamped["trace"][-1]["i"],
+        "settling_s": csm.get("settling_s"),
+        "unavoidable_overshoot_a": bound,
+        "limit_plus_bound_a": 10.0 + bound,
+    }
     wind["tracking_sweep"] = []
     for mult in (0.1, 0.25, 0.5, 1.0, 2.0, 4.0):
         run = sim.sim_current_step(m, wind["bandwidth_hz"], i_ref=20.0, t_end=0.004,

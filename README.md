@@ -96,6 +96,28 @@ Short tracking is conditional integration in disguise, long tracking is no anti-
 the fastest settling sits at `Tt = Kp/Ki`, which is the electrical time constant. `python3 -m focsim
 report` writes the three traces and the sweep to `results/windup.json`.
 
+### A current limit on the current, and what it cannot do
+
+Everything above limits the *reference*. A drive that has to keep the current inside a rating clamps
+the current instead: `sim_current_step(..., current_limit_a=10)` holds the voltage at the value that
+sustains the limit as soon as the measured current passes it. On the same step, with back-calculation
+and the same 4.9 V rail:
+
+| | peak current | settles at |
+| --- | --- | --- |
+| reference limited to 20 A, no clamp | 22.7 A | 20.0 A |
+| current clamped at 10 A | 19.9 A | 10.0 A |
+
+The clamp cuts the peak by 12% and then holds the current where it was asked to. It cannot do better
+than that, and the reason is a number rather than a tuning problem: with the voltage at the rail for
+the transport delay, the winding integrates `vmax * Td / L`, which here is `4.9 V * 100 us / 45 uH =
+10.9 A`. No controller can keep the peak below the limit plus that, so the best possible peak on this
+step is 20.9 A, and the measured 19.9 A is inside it.
+
+The right-hand panel shows the other consequence: the integrator winds up to 4.5 A, because the
+reference is 20 A and the clamp makes it unreachable. Anti-windup cannot help with a permanent error;
+that one needs the reference itself limited, which is what the speed loop in the cascade section does.
+
 <p align="center">
   <img src="results/speed_loop.png" alt="speed step to 100 rad/s with a load step, and the current command during it" width="880">
 </p>
@@ -429,8 +451,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   design rule and a poor one at 1:1, where the margin drops to 24 degrees; the cascade section
   reports both the margin and what the simulation does, and they do not agree about how much it
   matters on this plant.
-- **The current limit clamps the reference, not the current.** Every ratio in the cascade sweep peaks
-  at 13.1 A against a 10 A limit, because the current loop overshoots the command it is given.
+- **A current limit on the current is not a guarantee.** `current_limit_a` holds the current at the
+  rating once it gets there, but the peak is set by `vmax * Td / L` above the limit, which for this
+  winding is 10.9 A. Limiting the reference is a different guarantee: it bounds what the loop is
+  asked for, not what it delivers.
 
 ## Licence
 
