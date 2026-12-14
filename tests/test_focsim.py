@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim
+from focsim import autotune, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim
 
 fails = []
 
@@ -198,6 +198,45 @@ for name in ("5065-hub", "2207-drone"):
     linear = fw.linear_estimate_we(mo, 5.0)
     check("%s: the linear estimate is the conservative one" % name, linear < exact,
           "%.1f vs %.1f rad/s" % (linear, exact))
+
+# 23. a clean recording gives back the resistance and the inductance it was made with
+rec = autotune.record_step(m, noise_a=0.0, quant_a=autotune.QUANT_A, seed=0)
+fit = autotune.fit_step(rec, delay_samples=2.0)
+check("autotune: R from a clean step", abs(fit["R_ohm"] - m["R"]) / m["R"] < 0.002,
+      "%.5f vs %.5f ohm" % (fit["R_ohm"], m["R"]))
+check("autotune: L from a clean step", abs(fit["L_h"] - m["L"]) / m["L"] < 0.01,
+      "%.1f vs %.1f uH" % (fit["L_uh"], m["L"] * 1e6))
+
+# 24. the recording carries the applied delay, so a fit that searches for it loses precision:
+# the delay and the time constant trade against each other, and noise exploits the freedom
+free_err, fixed_err = [], []
+for seed in range(6):
+    rec = autotune.record_step(m, noise_a=0.1, quant_a=autotune.QUANT_A, seed=seed)
+    a = autotune.fit_step(rec)
+    b = autotune.fit_step(rec, delay_samples=2.0)
+    free_err.append(abs(a["L_h"] - m["L"]))
+    fixed_err.append(abs(b["L_h"] - m["L"]))
+free_med = sorted(free_err)[len(free_err) // 2]
+fixed_med = sorted(fixed_err)[len(fixed_err) // 2]
+check("autotune: fixing the delay beats searching for it", fixed_med < free_med,
+      "%.2f vs %.2f uH median error" % (fixed_med * 1e6, free_med * 1e6))
+
+# 25. a loop designed from the fitted parameters behaves like one designed from the true ones
+rec = autotune.record_step(m, noise_a=autotune.NOISE_A, quant_a=autotune.QUANT_A, seed=3)
+fit = autotune.fit_step(rec, delay_samples=2.0)
+cost = autotune.closed_loop_cost(fit, m, 800.0)
+check("autotune: the fitted design lands on the true plant",
+      abs(cost["overshoot_pp"]) < 1.5,
+      "overshoot %.2f -> %.2f%%" % (cost["true"]["overshoot_pct"], cost["fitted"]["overshoot_pct"]))
+
+# 26. the method trusts the commanded voltage, so a bus that is 5% high reads as 5% low resistance
+nominal = min(m["vmax"], m["R"] * autotune.I_STEP_A)
+rec = autotune.record_step(m, v_step_v=nominal * 1.05, noise_a=0.0, quant_a=0.0, seed=0)
+rec["v_step_v"] = nominal          # the fitter only knows what was commanded, not what was applied
+bias = autotune.fit_step(rec, delay_samples=2.0)
+err_pct = (bias["R_ohm"] - m["R"]) / m["R"] * 100.0
+check("autotune: a 5% voltage error shows as -4.8% in R", -5.6 < err_pct < -4.0,
+      "%.2f%%" % err_pct)
 
 print()
 if fails:

@@ -18,7 +18,6 @@ import cmath
 import json
 import math
 
-from focsim import fieldweakening as fw
 import os
 import sys
 
@@ -29,6 +28,8 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+from focsim import fieldweakening as fw  # noqa: E402  (needs ROOT on the path first)
 
 INK = "#0d1117"
 SLATE = "#57606a"
@@ -51,6 +52,7 @@ SWEEP = json.load(open(os.path.join(ROOT, "results", "sweep.json")))
 WIND = json.load(open(os.path.join(ROOT, "results", "windup.json")))
 SPEED = json.load(open(os.path.join(ROOT, "results", "speed_step.json")))
 SENSING = json.load(open(os.path.join(ROOT, "results", "sensing.json")))
+AUTOTUNE = json.load(open(os.path.join(ROOT, "results", "autotune.json")))
 MOTORS = {m["name"]: m for m in DESIGN["motors"]}
 
 
@@ -364,6 +366,70 @@ def fig_fieldweakening():
     print("wrote", out)
 
 
+def fig_autotune():
+    """One recorded voltage step with both fits, and what sensor noise does to the identified L."""
+    from focsim import autotune as at
+    from focsim import motor as motor_mod
+    mo = motor_mod.get("2207-drone")
+    noise = at.NOISE_A
+    rec = at.record_step(mo, noise_a=noise, quant_a=at.QUANT_A, seed=0)
+    fits = {"free": at.fit_step(rec), "fixed": at.fit_step(rec, delay_samples=2.0)}
+    v = rec["v_step_v"]
+    ts = [r["t"] * 1e6 for r in rec["rows"]]
+    ys = [r["i"] for r in rec["rows"]]
+    tsamp = 1e6 / rec["fsw"]
+    td = 2.0 * tsamp
+    tau_true = mo["L"] / mo["R"]
+    t_true = [t for t in ts if t >= td]
+    i_true = [v / mo["R"] * (1.0 - math.exp(-(t - td) / (tau_true * 1e6))) for t in t_true]
+
+    fig, axes = plt.subplots(1, 2, figsize=(9.8, 4.7), gridspec_kw={"width_ratios": [1.05, 1.0]})
+    ax = axes[0]
+    ax.plot(ts, ys, color=SLATE, lw=0.7, alpha=0.55,
+            label="recording, %.2f A rms sense noise" % noise)
+    ax.plot(t_true, i_true, color=TEAL, lw=2.0, ls="--", label="true plant (R and L as built)")
+    for key, colour, style, name in (("fixed", ACCENT, "-", "fit, delay fixed"),
+                                     ("free", GREEN, ":", "fit, delay free")):
+        f = fits[key]
+        t_fit = [t for t in ts if t >= f["delay_samples"] * tsamp]
+        i_fit = [f["i_inf_a"] * (1.0 - math.exp(-(t - f["delay_samples"] * tsamp)
+                                                 / (f["tau_s"] * 1e6)))
+                 + f["i0_a"] * math.exp(-(t - f["delay_samples"] * tsamp) / (f["tau_s"] * 1e6))
+                 for t in t_fit]
+        ax.plot(t_fit, i_fit, color=colour, lw=1.8, ls=style,
+                label="%s: R %.4f ohm, L %.1f uH" % (name, f["R_ohm"], f["L_uh"]))
+    ax.set_xlim(0.0, 1500.0)
+    ax.set_xlabel("time after the voltage step (us)")
+    ax.set_ylabel("current (A)")
+
+    ax.set_title("R from the final value, L from the time constant", loc="left", fontsize=11.5,
+                 fontweight="bold", pad=10)
+    ax.legend(fontsize=8, frameon=False, loc="lower right")
+    ax.text(0.02, 0.96, "true R %.4f ohm, L %.1f uH" % (mo["R"], mo["L"] * 1e6),
+            transform=ax.transAxes, fontsize=8.5, color=SLATE, va="top")
+
+    ax = axes[1]
+    colours = {"2207-drone": TEAL, "5065-hub": ACCENT, "servo-small": GREEN}
+    for name, block in AUTOTUNE["motors"].items():
+        noises = [r["noise_a"] for r in block["rows"]]
+        free = [r["free"]["L_err_pct_median"] for r in block["rows"]]
+        fixed = [r["fixed"]["L_err_pct_median"] for r in block["rows"]]
+        ax.plot(noises, free, color=colours[name], lw=1.9, marker="o", ms=5,
+                label="%s, delay free" % name)
+        ax.plot(noises, fixed, color=colours[name], lw=1.6, ls="--", marker="s", ms=4,
+                label="%s, delay fixed" % name)
+    ax.set_xlabel("current-sense noise (A rms)")
+    ax.set_ylabel("error in the identified L (%)")
+    ax.set_title("delay and time constant trade off", loc="left",
+                 fontsize=11.5, fontweight="bold", pad=10)
+    ax.legend(fontsize=7.6, frameon=False, ncol=2, loc="upper left")
+    fig.tight_layout()
+    out = os.path.join(ROOT, "results", "autotune.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
 if __name__ == "__main__":
     fig_current_loop()
     fig_sweep()
@@ -371,3 +437,4 @@ if __name__ == "__main__":
     fig_speed()
     fig_sensing()
     fig_fieldweakening()
+    fig_autotune()

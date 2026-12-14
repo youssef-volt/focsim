@@ -30,12 +30,15 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup):
 
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
-                     delay_samples=2, noise_a=0.0, filter_hz=None, seed=0):
+                     delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
     which is what a current shunt or an observer hands the controller. ``filter_hz`` puts a
     first-order low-pass on that measurement, the usual trade: less noise, less phase margin.
+
+    ``gains`` overrides the design: pass ``(Kp, Ki)`` to run gains that did not come from this
+    motor's parameters, which is how ``focsim.autotune`` scores a loop designed from a fit.
     """
     import random
     rng = random.Random(seed)
@@ -45,8 +48,11 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
         alpha = 1.0 - math.exp(-2 * math.pi * filter_hz * Ts_f)
     Ts = 1.0 / fsw
     dt = Ts / substeps
-    pi = loops.current_pi(motor, bandwidth_hz)
-    Kp, Ki = pi["Kp"], pi["Ki"]
+    if gains is None:
+        pi = loops.current_pi(motor, bandwidth_hz)
+        Kp, Ki = pi["Kp"], pi["Ki"]
+    else:
+        Kp, Ki = gains
     vmax = motor["vmax"] if vmax is None else vmax
     bemf = motor["ke"] * wm
     i = i_start

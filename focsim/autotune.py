@@ -1,0 +1,320 @@
+"""Identify R and L from a recorded current step, then design the loop from what was measured.
+
+Every other module here starts from the motor parameters. A real drive does not have them: it has a
+nameplate, a datasheet with wide tolerances, and a winding that is hotter than the datasheet says.
+The usual answer is to measure them, and the usual measurement is the one this module simulates: hold
+the rotor still, apply a voltage step to one axis, record the current, and fit the first-order rise.
+
+    L di/dt = v - R i        at standstill, no back-EMF
+    i(t) = (v/R) (1 - exp(-(t - td)/tau)),   tau = L/R
+
+So R comes from the final current and L from the time constant. The fit here is a two-parameter
+search: for each candidate delay and time constant the amplitude and offset are linear, so they come
+from a 2x2 least-squares solve, and only (td, tau) are searched numerically. No scipy.
+
+Then the interesting question, and the one this module measures: what does a loop designed from the
+*fitted* parameters cost against a loop designed from the *true* ones, on the true plant? If the
+answer is "nothing", the measurement is good enough to tune with, and the number that matters is the
+error in R and L rather than the fit's R-squared.
+
+There is a second question hiding in the fit, and it turned out to matter more. A first-order rise
+with an unknown delay has two parameters that trade against each other: a later delay with a shorter
+time constant fits a noisy rise almost as well as the truth. So the module fits both ways, with the
+delay free and with the delay fixed to the one the drive already knows because it commanded the step,
+and reports what the noise costs each way. Fixing the delay roughly halves the error in L.
+
+The recording is synthetic, generated from the same first-order model that is then fitted to it, so
+the errors below are an upper bound on accuracy: a real winding has saturation, a d axis, temperature
+and PWM ripple that this recording does not. The delay and the sensor noise are in the recording,
+because those are the two things that actually cost the fit its precision.
+"""
+import math
+import random
+
+from . import loops, metrics, sim
+
+#: rms current-sense noise used for the headline table, A
+NOISE_A = 0.05
+
+#: 12-bit converter over a 10 A bidirectional range, A per count
+QUANT_A = 10.0 / 4096.0
+
+#: step amplitude the recording aims for, A
+I_STEP_A = 5.0
+
+#: how many control periods of delay the fit is allowed to look for
+MAX_DELAY_SAMPLES = 6.0
+
+
+def normalise(motor):
+    """Accept either a motor from ``focsim.motor`` or a bare parameter dict from ``EXAMPLES``."""
+    m = dict(motor)
+    if "R" not in m:
+        m["R"] = m["R_ohm"]
+    if "L" not in m:
+        m["L"] = m["L_uh"] * 1e-6
+    if "vmax" not in m:
+        m["vmax"] = m.get("vdc_v", 24.0) / 3 ** 0.5
+    return m
+
+
+def _tau_span(motor):
+    return motor["L"] / motor["R"]
+
+
+def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
+                delay_samples=2, noise_a=0.0, quant_a=0.0, seed=0):
+    """A voltage step at standstill, sampled at the control rate: the recording a drive would hand you.
+
+    The plant is the same winding model the rest of the package uses, integrated at ``fsw*substeps``.
+    ``noise_a`` is Gaussian on the measurement only, ``quant_a`` rounds it to the converter's steps.
+    """
+    rng = random.Random(seed)
+    motor = normalise(motor)
+    tau = _tau_span(motor)
+    if v_step_v is None:
+        v_step_v = min(motor["vmax"], motor["R"] * I_STEP_A)
+    if t_end is None:
+        t_end = min(0.02, max(0.004, 6.0 * tau))
+    ts = 1.0 / fsw
+    dt = ts / substeps
+    vq = [0.0] * max(0, int(delay_samples))
+    i = 0.0
+    t = 0.0
+    rows = []
+    for _ in range(int(round(t_end / ts))):
+        if vq:
+            vq.append(v_step_v)
+            v = vq.pop(0)
+        else:
+            v = v_step_v
+        for _ in range(substeps):
+            i += (v - motor["R"] * i) / motor["L"] * dt
+            t += dt
+        meas = i + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
+        if quant_a:
+            meas = round(meas / quant_a) * quant_a
+        rows.append({"t": t, "i": meas})
+    return {"v_step_v": v_step_v, "fsw": fsw, "noise_a": noise_a, "quant_a": quant_a,
+            "delay_samples": delay_samples, "t_end": t_end, "rows": rows,
+            "tau_true_s": tau}
+
+
+def _linear_fit(ts, ys, td, tau):
+    """Least squares for y = c0 + c1*exp(-(t-td)/tau) over the samples at or after td.
+
+    Returns (c0, c1, sse, n). c0 is the steady-state current, which is what R comes from.
+    """
+    s0 = s1 = s00 = s01 = s11 = sy0 = sy1 = 0.0
+    n = 0
+    for t, y in zip(ts, ys):
+        if t < td:
+            continue
+        e = math.exp(-(t - td) / tau)
+        s0 += 1.0
+        s1 += e
+        s00 += 1.0
+        s01 += e
+        s11 += e * e
+        sy0 += y
+        sy1 += y * e
+        n += 1
+    if n < 4:
+        return None
+    det = s00 * s11 - s01 * s01
+    if abs(det) < 1e-18:
+        return None
+    c0 = (sy0 * s11 - sy1 * s01) / det
+    c1 = (s00 * sy1 - s01 * sy0) / det
+    sse = 0.0
+    for t, y in zip(ts, ys):
+        if t < td:
+            continue
+        pred = c0 + c1 * math.exp(-(t - td) / tau)
+        sse += (y - pred) ** 2
+    return c0, c1, sse, n
+
+
+def _best_tau(ts, ys, td, lo, hi):
+    """Golden-section search on log(tau) for the smallest residual, delay held fixed."""
+    g = (math.sqrt(5.0) - 1.0) / 2.0
+    a, b = math.log(lo), math.log(hi)
+    x1 = b - g * (b - a)
+    x2 = a + g * (b - a)
+    f1 = _linear_fit(ts, ys, td, math.exp(x1))
+    f2 = _linear_fit(ts, ys, td, math.exp(x2))
+    f1 = float("inf") if f1 is None else f1[2]
+    f2 = float("inf") if f2 is None else f2[2]
+    for _ in range(60):
+        if f1 < f2:
+            b, x2, f2 = x2, x1, f1
+            x1 = b - g * (b - a)
+            r = _linear_fit(ts, ys, td, math.exp(x1))
+            f1 = float("inf") if r is None else r[2]
+        else:
+            a, x1, f1 = x1, x2, f2
+            x2 = a + g * (b - a)
+            r = _linear_fit(ts, ys, td, math.exp(x2))
+            f2 = float("inf") if r is None else r[2]
+    best = (f1, x1) if f1 < f2 else (f2, x2)
+    return math.exp(best[1]), best[0]
+
+
+def fit_step(rec, delay_samples=None, tau_lo_s=None, tau_hi_s=None):
+    """Fit R, L and the delay to a recording. Returns None if the recording has no usable rise.
+
+    ``delay_samples`` fixes the transport delay instead of searching for it. Pass the delay the drive
+    applied (it commanded the step, so it knows) and the time constant stops trading against it.
+    """
+    rows = rec["rows"]
+    ts = [r["t"] for r in rows]
+    ys = [r["i"] for r in rows]
+    v = rec["v_step_v"]
+    tsamp = 1.0 / rec["fsw"]
+    span = ts[-1] - ts[0]
+    lo = tau_lo_s or tsamp * 0.25
+    hi = tau_hi_s or span / 2.0
+    if delay_samples is not None:
+        td = delay_samples * tsamp
+        tau, sse = _best_tau(ts, ys, td, lo, hi)
+    else:
+        best = None
+        for k in range(int(MAX_DELAY_SAMPLES * 4) + 1):
+            td = k * 0.25 * tsamp
+            tau, sse = _best_tau(ts, ys, td, lo, hi)
+            if best is None or sse < best[2]:
+                best = (td, tau, sse)
+        td, tau, sse = best
+        # refine the delay with the time constant held: a quarter-sample grid is coarse for fast windings
+        for _ in range(3):
+            improved = best
+            for step in (-0.5, -0.25, 0.25, 0.5):
+                cand = max(0.0, td + step * tsamp)
+                tau_c, sse_c = _best_tau(ts, ys, cand, lo, hi)
+                if sse_c < improved[2]:
+                    improved = (cand, tau_c, sse_c)
+            if improved[2] >= best[2]:
+                break
+            best = improved
+            td, tau, sse = best
+    fit = _linear_fit(ts, ys, td, tau)
+    if fit is None:
+        return None
+    c0, c1, sse, n = fit
+    if c0 <= 0.0 or tau <= 0.0:
+        return None
+    r_ohm = v / c0
+    l_h = r_ohm * tau
+    return {"v_step_v": v, "R_ohm": r_ohm, "L_h": l_h, "L_uh": l_h * 1e6,
+            "tau_s": tau, "i_inf_a": c0, "i0_a": c0 + c1,
+            "delay_samples": td / tsamp, "resid_rms_a": math.sqrt(sse / n),
+            "n_samples": n, "noise_a": rec["noise_a"],
+            "delay_fixed": delay_samples is not None}
+
+
+def design_from_fit(fit, bandwidth_hz):
+    """The same zero-cancellation design as everywhere else, using the fitted R and L."""
+    pi = loops.current_pi({"R": fit["R_ohm"], "L": fit["L_h"]}, bandwidth_hz)
+    return {"Kp": pi["Kp"], "Ki": pi["Ki"], "wc": pi["wc"], "bandwidth_hz": bandwidth_hz}
+
+
+def closed_loop_cost(fit, motor, bandwidth_hz, i_ref=I_STEP_A, t_end=0.004, fsw=20000.0,
+                     delay_samples=2):
+    """True design against fitted design, both simulated on the true plant."""
+    motor = normalise(motor)
+    true_pi = loops.current_pi(motor, bandwidth_hz)
+    fit_pi = design_from_fit(fit, bandwidth_hz)
+    runs = {}
+    for label, gains in (("true", (true_pi["Kp"], true_pi["Ki"])),
+                         ("fitted", (fit_pi["Kp"], fit_pi["Ki"]))):
+        run = sim.sim_current_step(motor, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                                   delay_samples=delay_samples, gains=gains)
+        m = metrics.step_metrics(run["trace"], "i", i_ref)
+        runs[label] = {"Kp": gains[0], "Ki": gains[1],
+                       "overshoot_pct": m.get("overshoot_pct"),
+                       "rise_s": m.get("rise_s"),
+                       "settling_s": m.get("settling_s")}
+    out = {"true": runs["true"], "fitted": runs["fitted"]}
+    if runs["true"]["overshoot_pct"] is not None and runs["fitted"]["overshoot_pct"] is not None:
+        out["overshoot_pp"] = runs["fitted"]["overshoot_pct"] - runs["true"]["overshoot_pct"]
+    if runs["true"]["rise_s"] and runs["fitted"]["rise_s"]:
+        out["rise_ratio"] = runs["fitted"]["rise_s"] / runs["true"]["rise_s"]
+    return out
+
+
+def one(motor, name=None, bandwidth_hz=800.0, noise_a=NOISE_A, seeds=10, quant_a=QUANT_A,
+        fsw=20000.0, delay_samples=2):
+    """Fit the same recording both ways, at one noise level, over several seeds."""
+    motor = normalise(motor)
+    variants = {"free": [], "fixed": []}
+    for seed in range(seeds):
+        rec = record_step(motor, fsw=fsw, delay_samples=delay_samples, noise_a=noise_a,
+                          quant_a=quant_a, seed=seed)
+        for mode, ds in (("free", None), ("fixed", float(delay_samples))):
+            f = fit_step(rec, delay_samples=ds)
+            if f is not None:
+                variants[mode].append(f)
+    if not variants["fixed"]:
+        return None
+    r_true, l_true = motor["R"], motor["L"]
+    out = {"motor": name, "noise_a": noise_a, "seeds": len(variants["fixed"]),
+           "bandwidth_hz": bandwidth_hz,
+           "true": {"R_ohm": r_true, "L_uh": l_true * 1e6, "tau_s": l_true / r_true}}
+    for mode, fits in variants.items():
+        for f in fits:
+            f["R_err_pct"] = (f["R_ohm"] - r_true) / r_true * 100.0
+            f["L_err_pct"] = (f["L_h"] - l_true) / l_true * 100.0
+        by_l = sorted(fits, key=lambda f: abs(f["L_err_pct"]))
+        median_fit = by_l[len(by_l) // 2]
+        cost = closed_loop_cost(median_fit, motor, bandwidth_hz, fsw=fsw,
+                                delay_samples=delay_samples)
+        out[mode] = {
+            "median": {k: median_fit[k] for k in ("R_ohm", "L_uh", "tau_s", "delay_samples",
+                                                  "resid_rms_a", "R_err_pct", "L_err_pct")},
+            "R_err_pct_median": median_abs(fits, "R_err_pct"),
+            "L_err_pct_median": median_abs(fits, "L_err_pct"),
+            "R_err_pct_worst": max(abs(f["R_err_pct"]) for f in fits),
+            "L_err_pct_worst": max(abs(f["L_err_pct"]) for f in fits),
+            "closed_loop": cost,
+        }
+    return out
+
+
+def median_abs(fits, key):
+    vals = sorted(abs(f[key]) for f in fits)
+    return vals[len(vals) // 2]
+
+
+def report(motors, names=None, bandwidth_hz=800.0, noise_levels=(0.0, 0.02, NOISE_A, 0.1),
+           seeds=10, **kw):
+    names = names or list(motors)
+    out = {"bandwidth_hz": bandwidth_hz, "noise_levels_a": list(noise_levels), "seeds": seeds,
+           "quant_a": kw.get("quant_a", QUANT_A), "motors": {}}
+    for name in names:
+        mo = normalise(motors[name])
+        rows = []
+        for noise in noise_levels:
+            row = one(mo, name, bandwidth_hz=bandwidth_hz, noise_a=noise, seeds=seeds, **kw)
+            if row is not None:
+                rows.append(row)
+        out["motors"][name] = {"label": mo.get("label", name),
+                               "true": {"R_ohm": mo["R"], "L_uh": mo["L"] * 1e6},
+                               "rows": rows}
+    return out
+
+
+def to_markdown(rep):
+    lines = ["Identification from a voltage step at standstill, %d seeds a point, %.0f Hz design "
+             "bandwidth, 20 kHz sampling, two control periods of delay."
+             % (rep["seeds"], rep["bandwidth_hz"]), "",
+             "| motor | R true | L true | sense noise | R error | L error, delay free "
+             "| L error, delay fixed |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    for name, block in rep["motors"].items():
+        for row in block["rows"]:
+            lines.append("| %s | %.3f ohm | %.0f uH | %.3f A | %.2f%% | %.2f%% | %.2f%% |"
+                         % (name, block["true"]["R_ohm"], block["true"]["L_uh"], row["noise_a"],
+                            row["fixed"]["R_err_pct_median"],
+                            row["free"]["L_err_pct_median"],
+                            row["fixed"]["L_err_pct_median"]))
+    return "\n".join(lines)

@@ -263,6 +263,48 @@ and it is now checked against the exact root in the test file. And the ceiling i
 search, because for a fixed speed the voltage magnitude is a quadratic in id with a closed-form
 minimum, so the best id is computed rather than stepped.
 
+## Tuning from a measurement
+
+Every section above starts from R and L. A drive does not have them: it has a nameplate, a winding
+hotter than the datasheet says, and a tolerance on both. The usual way to get them is to hold the
+rotor still, step the voltage on one axis, record the current, and fit the first-order rise, because
+at standstill
+
+    i(t) = (v/R) * (1 - exp(-(t - td)/tau)),  tau = L/R
+
+so R comes from the final current and L from the time constant. `focsim/autotune.py` does that fit
+without scipy: for each candidate delay and time constant the amplitude and offset are linear, so
+they come out of a 2x2 least-squares solve, and only the two nonlinear parameters are searched.
+
+```bash
+python3 -m focsim autotune --noise 0.05
+```
+
+| motor | R | L | R error | L error, delay free | L error, delay fixed |
+| --- | --- | --- | --- | --- | --- |
+| 2207-drone | 0.120 ohm | 45 uH | 0.18% | 1.22% | 0.65% |
+| 5065-hub | 0.050 ohm | 120 uH | 0.05% | 0.39% | 0.30% |
+| servo-small | 0.800 ohm | 250 uH | 0.18% | 1.35% | 0.73% |
+
+Ten seeds a point at 0.05 A rms of current-sense noise, 20 kHz sampling, two control periods of
+delay. R is easy: its error is the noise on the final value, and it is under 0.4% even at 0.1 A rms.
+L is the hard one, and not for the reason the noise level suggests.
+
+<p align="center">
+  <img src="results/autotune.png" alt="left: a recorded voltage step with the true plant and both fits over it, indistinguishable at that scale; right: the error in the identified L against sense noise for three motors, roughly doubling when the fit has to search for the delay instead of being told it" width="900">
+</p>
+
+The delay and the time constant trade against each other: a later delay with a shorter time constant
+fits a noisy rise almost as well as the truth does, so a fit that searches for the delay spends part
+of its noise budget on that trade. The drive commanded the step, so it knows the delay; hand it to
+the fit and the error roughly halves. At 0.1 A rms the drone motor goes from 2.91% to 1.45% and the
+servo from 4.30% to 1.22%. That is the difference between a number you can design with and one you
+should not.
+
+The loop is what the number is for. Designed from the fitted parameters and run on the true plant,
+overshoot moves by at most 0.37 percentage points against the loop designed from the true ones,
+across all three motors and all four noise levels, and the rise time does not move at all.
+
 ## Reproduce it
 
 ```bash
@@ -291,10 +333,13 @@ python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
 # 8. what current-sense noise costs, and what the filter that hides it costs
 python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
 
-# 9. tests, no pytest needed
+# 9. identify R and L from a recorded voltage step, then design from the fit
+python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
+
+# 10. tests, no pytest needed
 python3 tests/test_focsim.py
 
-# 10. prove the page and the package agree
+# 11. prove the page and the package agree
 python3 tools/parity_check.py
 ```
 
@@ -317,6 +362,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   the real loop is still a little worse than this one.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here adapts them as the bus sags or the motor heats.
 - **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
+- **The autotune recording is synthetic.** It is made by the same first-order model that is then
+  fitted to it, so the errors in that section are a floor, not an accuracy claim for a real winding:
+  saturation, temperature and a d axis are all absent from the recording.
+- **The fit trusts the commanded voltage.** It divides by the voltage the drive thinks it applied. A
+  bus 5% above that reads as 4.8% low resistance, with no other symptom to give it away.
 - **The speed loop assumes the inner loop is ideal.** That assumption is reasonable at a 10:1 separation and wrong at 3:1.
 
 ## Licence
@@ -335,7 +385,8 @@ focsim/coupling.py         both axes with the cross terms, to measure what the s
 focsim/metrics.py       rise time, overshoot, settling, load dip
 focsim/sensing.py       current-sense noise and what the feedback filter costs
 focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations
-focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening
+focsim/autotune.py      R and L from a recorded voltage step, and the design that comes out of it
+focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening, autotune
 tests/test_focsim.py    runs without pytest
 tools/make_figures.py   rebuilds every README figure from results/
 tools/build_demo.py     builds demo/index.html from engine.js and the presets
