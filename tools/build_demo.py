@@ -58,6 +58,7 @@ No motor, drive or bench was involved, and the motor parameters are example sets
   <div class="card"><div class="k">Ki</div><div class="v" id="ki">-</div></div>
   <div class="card"><div class="k">phase margin</div><div class="v" id="pm">-</div></div>
   <div class="card"><div class="k">rise 10-90</div><div class="v" id="rise">-</div></div>
+  <div class="card"><div class="k">d-axis at 75% of the bus ceiling</div><div class="v" id="idx">-</div></div>
 </div>
 
 <div class="panel">
@@ -100,6 +101,7 @@ which is checked against the Python package by <code>tools/parity_check.py</code
 
 <script>
 __ENGINE__
+__COUPLING__
 </script>
 <script>
 const PRESETS = __PRESETS__;
@@ -221,6 +223,19 @@ function table() {
   $("tbl").innerHTML = $("tbl").innerHTML + rows;
 }
 
+function couplingCard() {
+  // what the missing d axis does at this motor's own bus ceiling, from demo/coupling.js
+  const motor = params();
+  const ceiling = maxElectricalHz(motor, 5.0);
+  const we = ceiling * 0.75;
+  const free = simulateCoupling(motor, { bandwidthHz: state.bw, weHz: we });
+  const fixed = simulateCoupling(motor, { bandwidthHz: state.bw, weHz: we, decoupled: true });
+  const el = $("idx");
+  el.textContent = free.idFinal.toFixed(1) + " to " + fixed.idFinal.toFixed(1) + " A";
+  el.title = "at " + we.toFixed(0) + " Hz electrical, " + state.motor +
+             ": no d-axis control, then with the vd feedforward";
+}
+
 function init() {
   const sel = $("motor");
   Object.keys(PRESETS).forEach((name) => {
@@ -229,12 +244,13 @@ function init() {
     sel.appendChild(o);
   });
   sel.value = state.motor;
-  sel.onchange = () => { state.motor = sel.value; render(); };
-  $("bw").oninput = (e) => { state.bw = +e.target.value; $("bwv").textContent = state.bw + " Hz"; render(); };
+  sel.onchange = () => { state.motor = sel.value; render(); couplingCard(); };
+  $("bw").oninput = (e) => { state.bw = +e.target.value; $("bwv").textContent = state.bw + " Hz"; render(); couplingCard(); };
   $("delay").oninput = (e) => { state.delay = +e.target.value; $("delayv").textContent = state.delay; render(); };
   $("load").oninput = (e) => { state.load = +e.target.value; $("loadv").textContent = state.load.toFixed(3); render(); };
   table();
   render();
+  couplingCard();
 }
 init();
 </script>
@@ -244,8 +260,10 @@ init();
 
 def main():
     engine = open(os.path.join(ROOT, "demo", "engine.js")).read()
+    coupling_js = open(os.path.join(ROOT, "demo", "coupling.js")).read()
     html = (PAGE.replace("__CSS__", CSS)
                 .replace("__ENGINE__", engine)
+                .replace("__COUPLING__", coupling_js)
                 .replace("__PRESETS__", json.dumps(PRESETS, indent=1)))
     out = os.path.join(ROOT, "demo", "index.html")
     with open(out, "w") as fh:

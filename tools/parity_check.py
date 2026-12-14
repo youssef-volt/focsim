@@ -14,7 +14,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from focsim import metrics, motor as motor_mod, sim  # noqa: E402
+from focsim import coupling, metrics, motor as motor_mod, sim  # noqa: E402
 
 CASES = [
     {"motor": "2207-drone", "bandwidthHz": 1000.0, "delaySamples": 2},
@@ -52,6 +52,57 @@ def js_cases(cases):
     return json.loads(out)
 
 
+COUPLING_CASES = [
+    {"motor": "2207-drone", "weFrac": 0.0, "decoupled": False},
+    {"motor": "2207-drone", "weFrac": 0.5, "decoupled": False},
+    {"motor": "2207-drone", "weFrac": 0.9, "decoupled": True},
+    {"motor": "5065-hub", "weFrac": 0.25, "decoupled": False},
+    {"motor": "5065-hub", "weFrac": 0.75, "decoupled": False},
+    {"motor": "5065-hub", "weFrac": 0.75, "decoupled": True},
+]
+
+
+def python_coupling(c):
+    m = motor_mod.get(c["motor"])
+    ceiling = coupling.max_electrical_hz(m, 5.0)
+    we = ceiling * c["weFrac"]
+    r = coupling.simulate(m, 1000.0, iq_ref=5.0, we_hz=we, t_end=0.025,
+                          decoupled=c["decoupled"])
+    return {"idFinal": r["id_final"], "iqFinal": r["iq_final"], "iqError": r["iq_error"],
+            "peakVoltage": r["peak_voltage_v"], "voltageLimited": r["voltage_limited"],
+            "weHz": we, "ceiling": ceiling}
+
+
+def js_coupling(cases):
+    payload = []
+    for c in cases:
+        m = motor_mod.get(c["motor"])
+        ceiling = coupling.max_electrical_hz(m, 5.0)
+        payload.append({"R": m["R"], "L": m["L"], "ke": m["ke"], "vmax": m["vmax"],
+                        "bandwidthHz": 1000.0, "iqRef": 5.0, "tEnd": 0.025,
+                        "weHz": ceiling * c["weFrac"], "decoupled": c["decoupled"]})
+    script = os.path.join(ROOT, "tools", "parity_coupling.js")
+    out = subprocess.check_output(["node", script, json.dumps(payload)], text=True)
+    return json.loads(out)
+
+
+def coupling_section():
+    py = [python_coupling(c) for c in COUPLING_CASES]
+    js = js_coupling(COUPLING_CASES)
+    worst = 0.0
+    print("")
+    print("coupled dq model: python against demo/coupling.js")
+    print("%-13s %8s %6s | %-18s | %-18s" % ("motor", "we Hz", "dec", "python id/iq", "js id/iq"))
+    for c, p, j in zip(COUPLING_CASES, py, js):
+        scale = max(abs(p["idFinal"]), abs(p["iqFinal"]), 1e-6)
+        diff = max(abs(p["idFinal"] - j["idFinal"]), abs(p["iqFinal"] - j["iqFinal"])) / scale
+        worst = max(worst, diff)
+        print("%-13s %8.1f %6s | %8.3f %8.3f | %8.3f %8.3f  rel %.2e" % (
+            c["motor"], p["weHz"], "yes" if c["decoupled"] else "no",
+            p["idFinal"], p["iqFinal"], j["idFinal"], j["iqFinal"], diff))
+    return worst
+
+
 def main():
     py = [python_case(c) for c in CASES]
     js = js_cases(CASES)
@@ -73,7 +124,8 @@ def main():
             (p["riseS"] or 0) * 1e6, p["overshootPct"],
             (j["riseS"] or 0) * 1e6, j["overshootPct"]))
     print("\nworst relative difference: %.3e" % worst)
-    ok = worst < 2e-3
+    worst_coupling = coupling_section()
+    ok = worst < 2e-3 and worst_coupling < 2e-3
     print("parity:", "OK" if ok else "MISMATCH")
     return 0 if ok else 1
 

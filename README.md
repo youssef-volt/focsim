@@ -39,6 +39,11 @@ Everything here is a simulation. No motor, drive or bench was involved, and the 
   <a href="demo/index.html"><img src="results/demo_screenshot.png" alt="focsim demo: bandwidth, delay and load sliders, a current step and a speed step, and the design table" width="640"></a>
 </p>
 
+The page also carries the number the Limits section used to only admit: the d-axis current at 75%
+of the motor's bus ceiling, computed in the browser by `demo/coupling.js` with the same coupled
+model as `focsim/coupling.py`, so the card reads `2.1 to 0.0 A` for the 2207 at a 1 kHz loop:
+without d-axis control, then with the feedforward.
+
 The page runs `demo/engine.js`, which is the same discrete loop the Python package runs. `tools/parity_check.py` runs both on five parameter sets and compares rise time, overshoot and final value; the worst relative difference is about 1e-13, so the page cannot drift away from the CLI.
 
 ## Results
@@ -227,4 +232,5 @@ tools/parity_check.py   compares the browser engine against the Python package
 results/                design table, sweep, windup experiment, figures
 docs/                   the block diagram in the header
 demo/index.html         the interactive page, no build step
+demo/coupling.js        the coupled dq model in the browser, checked against Python by the parity script
 ```
