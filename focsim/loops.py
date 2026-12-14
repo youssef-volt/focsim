@@ -27,13 +27,17 @@ def speed_pi(motor, bandwidth_hz):
     return {"Kp": motor["J"] * ws / motor["kt"], "Ki": motor["B"] * ws / motor["kt"], "ws": ws}
 
 
-def current_loop(motor, Kp, Ki, s, delay_s=0.0):
+def current_loop(motor, Kp, Ki, s, delay_s=0.0, filter_hz=None):
     """Open-loop transfer function C(s) * P(s) for the q axis, back-EMF treated as a disturbance.
 
     delay_s models the transport delay of a real digital loop: the voltage computed in one
     control period is applied about 1.5 control periods later (PWM update plus sampling).
     """
     loop = (Kp + Ki / s) / (motor["L"] * s + motor["R"])
+    if filter_hz:
+        # a first-order low-pass on the current feedback, the usual answer to current-sense noise
+        wf = 2 * math.pi * filter_hz
+        loop = loop * wf / (s + wf)
     if delay_s:
         return loop * cmath.exp(-s * delay_s)
     return loop

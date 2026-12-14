@@ -9,7 +9,7 @@ import argparse
 import json
 import os
 
-from . import coupling, loops, metrics, motor as motor_mod, sim
+from . import coupling, loops, metrics, motor as motor_mod, sensing, sim
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -332,6 +332,26 @@ def cmd_report(args):
     return rows
 
 
+def cmd_sensing(args):
+    """What current-sense noise does, and what the filter that hides it costs."""
+    mo = motor_mod.get(args.motor)
+    rep = sensing.report(mo, args.motor, bandwidth_hz=args.bandwidth, noise_a=args.noise,
+                         filters=sensing.FILTERS, t_end=args.t_end)
+    if args.json:
+        print(json.dumps({k: v for k, v in rep.items() if k != "rows"}
+                         | {"rows": [{k: v for k, v in r.items() if k != "trace"}
+                                     for r in rep["rows"]]}, indent=1))
+        return rep
+    print(sensing.to_markdown(rep))
+    clean = sensing.one(mo, args.bandwidth, None, noise_a=0.0, t_end=args.t_end)
+    print("")
+    print("With a clean measurement the same design ripples %.3f A, so all of the ripple above is "
+          "the sensor, not the loop." % clean["ripple_a"])
+    print("The noise level is assumed (%.2f A rms), not measured. Filtering buys ripple and pays "
+          "margin: read the two columns together, not the ripple alone." % args.noise)
+    return rep
+
+
 def main():
     p = argparse.ArgumentParser(prog="focsim")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -346,6 +366,14 @@ def main():
     c.add_argument("--bandwidth", type=float, default=1000.0)
     c.add_argument("--current", type=float, default=5.0)
     c.set_defaults(func=cmd_coupling)
+
+    se = sub.add_parser("sensing", help="current-sense noise and the cost of filtering it")
+    se.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
+    se.add_argument("--bandwidth", type=float, default=700.0)
+    se.add_argument("--noise", type=float, default=sensing.NOISE_A, help="rms sense noise, A")
+    se.add_argument("--t-end", type=float, default=0.006)
+    se.add_argument("--json", action="store_true")
+    se.set_defaults(func=cmd_sensing)
 
     t = sub.add_parser("tune", help="design the current loop for a motor you describe")
     t.add_argument("--resistance-mohm", type=float, required=True, help="phase resistance, mOhm")

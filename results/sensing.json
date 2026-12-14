@@ -1,0 +1,49 @@
+{
+ "motor": "2207-drone",
+ "bandwidth_hz": 700.0,
+ "noise_a": 0.3,
+ "rows": [
+  {
+   "filter_hz": null,
+   "phase_margin_deg": 64.79997582534887,
+   "overshoot_pct": 10.09086860683528,
+   "settling_s": 0.006,
+   "ripple_a": 0.13404318788432898
+  },
+  {
+   "filter_hz": 5000.0,
+   "phase_margin_deg": 57.14381382546874,
+   "overshoot_pct": 15.208427872954324,
+   "settling_s": 0.006,
+   "ripple_a": 0.1321316394915351
+  },
+  {
+   "filter_hz": 3000.0,
+   "phase_margin_deg": 52.61027989337596,
+   "overshoot_pct": 22.26940686476384,
+   "settling_s": 0.006,
+   "ripple_a": 0.1301018564530019
+  },
+  {
+   "filter_hz": 2000.0,
+   "phase_margin_deg": 47.710501126631584,
+   "overshoot_pct": 30.46983163282979,
+   "settling_s": 0.006,
+   "ripple_a": 0.12625963953366456
+  },
+  {
+   "filter_hz": 1000.0,
+   "phase_margin_deg": 37.421098784637394,
+   "overshoot_pct": 51.8268239914405,
+   "settling_s": 0.006,
+   "ripple_a": 0.1021914901007115
+  },
+  {
+   "filter_hz": 500.0,
+   "phase_margin_deg": 27.314080095155617,
+   "overshoot_pct": 83.33198276847703,
+   "settling_s": 0.006,
+   "ripple_a": 0.07558951788767072
+  }
+ ]
+}

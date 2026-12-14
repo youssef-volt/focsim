@@ -48,6 +48,7 @@ DESIGN = json.load(open(os.path.join(ROOT, "results", "design.json")))
 SWEEP = json.load(open(os.path.join(ROOT, "results", "sweep.json")))
 WIND = json.load(open(os.path.join(ROOT, "results", "windup.json")))
 SPEED = json.load(open(os.path.join(ROOT, "results", "speed_step.json")))
+SENSING = json.load(open(os.path.join(ROOT, "results", "sensing.json")))
 MOTORS = {m["name"]: m for m in DESIGN["motors"]}
 
 
@@ -247,8 +248,47 @@ def fig_speed():
     print("wrote", out)
 
 
+def fig_sensing():
+    """What the sense-noise filter buys, against what it costs in phase margin."""
+    rows = [r for r in SENSING["rows"]]
+    labels = ["none" if r["filter_hz"] is None else "%g" % (r["filter_hz"] / 1000.0) for r in rows]
+    ripple = [r["ripple_a"] for r in rows]
+    pm = [r["phase_margin_deg"] for r in rows]
+    over = [r["overshoot_pct"] for r in rows]
+    x = list(range(len(rows)))
+    fig, ax = plt.subplots(figsize=(8.4, 3.9))
+    ax.plot(x, ripple, "o-", color=TEAL, lw=2.2, label="current ripple (A rms)")
+    ax.set_ylabel("current ripple (A rms)", color=TEAL)
+    ax.tick_params(axis="y", colors=TEAL)
+    ax.set_ylim(0, max(ripple) * 1.35)
+    for xi, v in zip(x, ripple):
+        ax.annotate("%.3f" % v, (xi, v), textcoords="offset points", xytext=(0, 7),
+                    ha="center", color=TEAL, fontsize=8.5)
+    ax2 = ax.twinx()
+    ax2.plot(x, pm, "s--", color=ACCENT, lw=1.8, label="phase margin (deg)")
+    ax2.plot(x, over, "^:", color=GREEN, lw=1.5, label="overshoot (%)")
+    ax2.set_ylabel("margin (deg) / overshoot (%)")
+    ax2.set_ylim(0, max(max(pm), max(over)) * 1.15)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.set_xlabel("current-feedback filter corner (kHz, none on the left)")
+    ax.set_title("%s at %.0f Hz, %.2f A of sense noise" % (SENSING["motor"],
+                 SENSING["bandwidth_hz"], SENSING["noise_a"]),
+                 loc="left", fontsize=12, fontweight="bold", pad=10)
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=3,
+              fontsize=9, frameon=False)
+    fig.tight_layout()
+    out = os.path.join(ROOT, "results", "sensing.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
 if __name__ == "__main__":
     fig_current_loop()
     fig_sweep()
     fig_windup()
     fig_speed()
+    fig_sensing()

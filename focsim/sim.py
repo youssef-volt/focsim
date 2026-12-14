@@ -30,8 +30,19 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup):
 
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
-                     delay_samples=2):
-    """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject."""
+                     delay_samples=2, noise_a=0.0, filter_hz=None, seed=0):
+    """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
+
+    ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
+    which is what a current shunt or an observer hands the controller. ``filter_hz`` puts a
+    first-order low-pass on that measurement, the usual trade: less noise, less phase margin.
+    """
+    import random
+    rng = random.Random(seed)
+    alpha = None
+    if filter_hz:
+        Ts_f = 1.0 / fsw
+        alpha = 1.0 - math.exp(-2 * math.pi * filter_hz * Ts_f)
     Ts = 1.0 / fsw
     dt = Ts / substeps
     pi = loops.current_pi(motor, bandwidth_hz)
@@ -43,8 +54,13 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
     t = 0.0
     trace = []
     vq = [0.0] * max(0, int(delay_samples))
+    i_meas_f = i
     for _ in range(int(round(t_end / Ts))):
-        err = i_ref - i
+        i_meas = i + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
+        if alpha is not None:
+            i_meas_f += alpha * (i_meas - i_meas_f)
+            i_meas = i_meas_f
+        err = i_ref - i_meas
         v_cmd, integ = _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup)
         if vq:
             vq.append(v_cmd)
@@ -57,7 +73,8 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
         trace.append({"t": round(t, 7), "i": i, "v": v})
     return {"bandwidth_hz": bandwidth_hz, "Kp": Kp, "Ki": Ki, "i_ref": i_ref,
             "anti_windup": anti_windup, "fsw": fsw, "vmax": vmax,
-            "delay_samples": delay_samples, "trace": trace}
+            "delay_samples": delay_samples, "noise_a": noise_a, "filter_hz": filter_hz,
+            "trace": trace}
 
 
 def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,

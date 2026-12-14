@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import coupling, loops, metrics, motor as motor_mod, sim
+from focsim import coupling, loops, metrics, motor as motor_mod, sensing, sim
 
 fails = []
 
@@ -136,6 +136,31 @@ check("no speed, no d-axis current", abs(r["id_final"]) < 1e-9, r["id_final"])
 # 14. the bus ceiling falls as the current reference rises
 check("a bigger current reference lowers the ceiling",
       coupling.max_electrical_hz(hub, 10.0) < coupling.max_electrical_hz(hub, 2.0))
+
+# 15. a clean measurement has no ripple
+rep_clean = sensing.report(motor_mod.get("2207-drone"), "2207-drone", bandwidth_hz=700.0, noise_a=0.0)
+check("no noise, no ripple", rep_clean["rows"][0]["ripple_a"] < 1e-3,
+      rep_clean["rows"][0]["ripple_a"])
+
+# 16. more noise, more ripple
+r_low = sensing.one(motor_mod.get("2207-drone"), 700.0, None, noise_a=0.1)
+r_high = sensing.one(motor_mod.get("2207-drone"), 700.0, None, noise_a=0.6)
+check("ripple grows with the noise", r_high["ripple_a"] > 3 * r_low["ripple_a"],
+      "%.3f vs %.3f A" % (r_high["ripple_a"], r_low["ripple_a"]))
+
+# 17. the filter buys ripple and pays phase margin
+rep = sensing.report(motor_mod.get("2207-drone"), "2207-drone", bandwidth_hz=700.0)
+none_row, slow_row = rep["rows"][0], rep["rows"][-1]
+check("filtering cuts the ripple", slow_row["ripple_a"] < 0.7 * none_row["ripple_a"],
+      "%.3f vs %.3f A" % (slow_row["ripple_a"], none_row["ripple_a"]))
+check("filtering costs phase margin",
+      slow_row["phase_margin_deg"] < none_row["phase_margin_deg"] - 20.0,
+      "%.1f vs %.1f deg" % (slow_row["phase_margin_deg"], none_row["phase_margin_deg"]))
+
+# 18. the margin falls monotonically as the filter slows down
+pms = [r["phase_margin_deg"] for r in rep["rows"]]
+check("margin falls as the filter corner falls", all(b <= a + 1e-9 for a, b in zip(pms, pms[1:])),
+      " ".join("%.0f" % p for p in pms))
 
 print()
 if fails:

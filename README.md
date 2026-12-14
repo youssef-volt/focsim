@@ -108,6 +108,7 @@ q-axis PI with nothing holding the d axis. At steady state the d axis settles at
 it fills up with speed:
 
 ```bash
+python3 -m focsim sensing --noise 0.3
 python3 -m focsim coupling --motor 5065-hub
 ```
 
@@ -169,6 +170,52 @@ motor dict, it is not a second model.
 When nothing meets the target the command says so instead of returning the closest attempt, and
 when the step runs into the bus it prints the peak voltage against the limit.
 
+## What the sensor costs
+
+Every number above comes from a clean current measurement. A real drive reads the current through
+a shunt or an observer, and that reading has noise on it. The controller cannot tell noise from
+signal, so the current ripples, and the usual answer is a low-pass filter on the feedback. The
+filter is not free: it adds phase inside the loop, and the phase margin is already spent on the
+transport delay.
+
+```bash
+python3 -m focsim sensing --noise 0.3
+```
+
+```
+Sense noise 0.30 A rms (assumed), 2207-drone at 700 Hz, two control periods of delay.
+
+| feedback filter | phase margin | overshoot | current ripple |
+| --- | --- | --- | --- |
+| none | 64.8 deg | 10.1% | 0.134 A |
+| 5000 Hz | 57.1 deg | 15.2% | 0.132 A |
+| 3000 Hz | 52.6 deg | 22.3% | 0.130 A |
+| 2000 Hz | 47.7 deg | 30.5% | 0.126 A |
+| 1000 Hz | 37.4 deg | 51.8% | 0.102 A |
+| 500 Hz | 27.3 deg | 83.3% | 0.076 A |
+```
+
+Both columns, or the table lies. A 500 Hz filter cuts the ripple by 43% and costs 37 degrees of
+margin, taking the overshoot from 10% to 83%: the drive that looks quietest on the scope is the one
+about to ring. The cheap filter is worse than nothing, too. At 5 kHz the ripple barely moves
+(0.134 to 0.132 A) and 8 degrees of margin are already gone: most of the noise power sits below
+5 kHz, where that filter does nothing at all.
+
+<p align="center">
+  <img src="results/sensing.png" alt="current ripple falling slowly as the feedback filter slows, against phase margin and overshoot: at 500 Hz the ripple is 0.076 A rms and the overshoot 83%" width="860">
+</p>
+
+<p align="center">
+  <sub>One design, 700 Hz, with 0.30 A rms of sense noise. Ripple on the left axis, margin and
+  overshoot on the right. The filter only starts buying ripple once it has already spent most of
+  the margin.</sub>
+</p>
+
+The noise level is **assumed**, not measured: 0.30 A rms, roughly 3% of a 10 A range. Change it with
+`--noise` and the ripple column scales with it while the margin column does not, which is the useful
+part of the split: noise sets the ripple, the filter corner sets the margin, and they are the same
+knob.
+
 ## Reproduce it
 
 ```bash
@@ -191,14 +238,19 @@ python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
 # 6. measure what the missing d axis would cost at the speeds the bus allows
 python3 -m focsim coupling --motor 5065-hub
 
-# 7. tests, no pytest needed
+# 7. what current-sense noise costs, and what the filter that hides it costs
+python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
+
+# 8. tests, no pytest needed
 python3 tests/test_focsim.py
 
-# 8. prove the page and the package agree
+# 9. prove the page and the package agree
 python3 tools/parity_check.py
 ```
 
-Step 3 reads only the files in `results/`, so the figures rebuild without re-running anything. The whole pipeline takes a couple of seconds.
+Step 3 reads only the files in `results/`, so the figures rebuild without re-running anything (the
+sensing figure reads `results/sensing.json`, which step 7 writes). The whole pipeline takes a couple
+of seconds.
 
 Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parity check also needs node.
 
@@ -207,7 +259,9 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
 - **Linear dq model only.** No magnetic saturation, no cross coupling between the d and q axes, no temperature. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
-- **No sensing model.** Encoder or observer delay, quantisation and current-sense noise are absent, so the real loop is a little worse than this one.
+- **The sensing model is one knob.** Current-sense noise is Gaussian with an assumed level and the
+  filter is first order; quantisation, encoder delay and the observer's own dynamics are absent, so
+  the real loop is still a little worse than this one.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here adapts them as the bus sags or the motor heats.
 - **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
 - **The speed loop assumes the inner loop is ideal.** That assumption is reasonable at a 10:1 separation and wrong at 3:1.
