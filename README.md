@@ -39,10 +39,12 @@ Everything here is a simulation. No motor, drive or bench was involved, and the 
   <a href="demo/index.html"><img src="results/demo_screenshot.png" alt="focsim demo: bandwidth, delay and load sliders, a current step and a speed step, and the design table" width="640"></a>
 </p>
 
-The page also carries the number the Limits section used to only admit: the d-axis current at 75%
-of the motor's bus ceiling, computed in the browser by `demo/coupling.js` with the same coupled
-model as `focsim/coupling.py`, so the card reads `2.1 to 0.0 A` for the 2207 at a 1 kHz loop:
-without d-axis control, then with the feedforward.
+The page also carries the number the Limits section used to only admit: the d-axis current, computed
+in the browser by `demo/coupling.js` with the same coupled model as `focsim/coupling.py`. The card
+reads `2.1 to 0.0 A` for the 2207 at a 1 kHz loop, without d-axis control and then with the
+feedforward, and a slider walks the electrical frequency up to the bus ceiling: at 30% of the
+ceiling the card falls to `0.8 to 0.0 A`, and the note under the sliders prints the analytic
+`we L iq / R` for the same point.
 
 The page runs `demo/engine.js`, which is the same discrete loop the Python package runs. `tools/parity_check.py` runs both on five parameter sets and compares rise time, overshoot and final value; the worst relative difference is about 1e-13, so the page cannot drift away from the CLI.
 

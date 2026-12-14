@@ -40,7 +40,7 @@ No motor, drive or bench was involved, and the motor parameters are example sets
   <div class="card"><div class="k">Ki</div><div class="v" id="ki">-</div></div>
   <div class="card"><div class="k">phase margin</div><div class="v" id="pm">-</div></div>
   <div class="card"><div class="k">rise 10-90</div><div class="v" id="rise">-</div></div>
-  <div class="card"><div class="k">d-axis at 75% of the bus ceiling</div><div class="v" id="idx">-</div></div>
+  <div class="card"><div class="k">d-axis current, no control then decoupled</div><div class="v" id="idx">-</div></div>
 </div>
 
 <div class="panel">
@@ -60,6 +60,11 @@ No motor, drive or bench was involved, and the motor parameters are example sets
     <input id="load" type="range" min="0" max="0.1" step="0.005" value="0.02">
     <div class="row"><span>0</span><span id="loadv">0.020</span></div>
 
+    <label for="we">electrical frequency, as a share of the bus ceiling</label>
+    <input id="we" type="range" min="0" max="100" step="5" value="75">
+    <div class="row"><span>0</span><span id="wev">75%</span></div>
+
+    <div class="note" id="idxnote"></div>
     <div class="note" id="sat"></div>
   </div>
   <div>
@@ -367,7 +372,7 @@ const PRESETS = {
   "pole_pairs": 4
  }
 };
-const state = { motor: "2207-drone", bw: 1000, delay: 2, load: 0.02 };
+const state = { motor: "2207-drone", bw: 1000, delay: 2, load: 0.02, weFrac: 0.75 };
 const $ = (id) => document.getElementById(id);
 
 function params() {
@@ -489,13 +494,19 @@ function couplingCard() {
   // what the missing d axis does at this motor's own bus ceiling, from demo/coupling.js
   const motor = params();
   const ceiling = maxElectricalHz(motor, 5.0);
-  const we = ceiling * 0.75;
+  const we = ceiling * state.weFrac;
   const free = simulateCoupling(motor, { bandwidthHz: state.bw, weHz: we });
   const fixed = simulateCoupling(motor, { bandwidthHz: state.bw, weHz: we, decoupled: true });
   const el = $("idx");
   el.textContent = free.idFinal.toFixed(1) + " to " + fixed.idFinal.toFixed(1) + " A";
   el.title = "at " + we.toFixed(0) + " Hz electrical, " + state.motor +
              ": no d-axis control, then with the vd feedforward";
+  $("wev").textContent = Math.round(100 * state.weFrac) + "% of " + ceiling.toFixed(0) + " Hz";
+  const note = $("idxnote");
+  const analytic = steadyStateDCurrent(motor, 5.0, 2 * Math.PI * we);
+  note.textContent = "at " + we.toFixed(0) + " Hz electrical the plant settles at " +
+    analytic.toFixed(1) + " A on the d axis with nothing holding it" +
+    (free.voltageLimited ? ", and the inverter is saturating there." : ".");
 }
 
 function init() {
@@ -510,6 +521,7 @@ function init() {
   $("bw").oninput = (e) => { state.bw = +e.target.value; $("bwv").textContent = state.bw + " Hz"; render(); couplingCard(); };
   $("delay").oninput = (e) => { state.delay = +e.target.value; $("delayv").textContent = state.delay; render(); };
   $("load").oninput = (e) => { state.load = +e.target.value; $("loadv").textContent = state.load.toFixed(3); render(); };
+  $("we").oninput = (e) => { state.weFrac = (+e.target.value) / 100; couplingCard(); };
   table();
   render();
   couplingCard();
