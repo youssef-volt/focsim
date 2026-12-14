@@ -6,6 +6,7 @@
         --inertia 5e-6 --vdc 16.8          # design for your own motor
     python3 -m focsim autotune             # identify R and L from a recorded voltage step
 """
+import math
 import argparse
 import json
 import os
@@ -451,6 +452,33 @@ def cmd_cascade(args):
 
 def cmd_autotune(args):
     """Fit R and L from a recorded voltage step, then design the loop from the fit."""
+    if args.we_hz:
+        rows = []
+        for name in args.motors:
+            mo = motor_mod.get(name)
+            for hz in args.we_hz:
+                rec = autotune.record_step(mo, noise_a=args.noise[0], we_rad_s=hz * 2.0 * math.pi)
+                fit = autotune.fit_step(rec)
+                rows.append({"motor": name, "we_hz": hz,
+                             "recording_we_hz": rec["we_rad_s"] / (2.0 * math.pi),
+                             "R_ohm": None if fit is None else fit["R_ohm"],
+                             "L_uh": None if fit is None else fit["L_h"] * 1e6,
+                             "fit": fit is not None})
+        if args.json:
+            print(json.dumps(rows, indent=1))
+            return rows
+        print("%-12s %8s %10s %9s   %s" % ("motor", "we (Hz)", "R (ohm)", "L (uH)", "fit"))
+        for r in rows:
+            print("%-12s %8.0f %10s %9s   %s" % (
+                r["motor"], r["we_hz"],
+                "-" if r["R_ohm"] is None else "%.4f" % r["R_ohm"],
+                "-" if r["L_uh"] is None else "%.1f" % r["L_uh"],
+                "ok" if r["fit"] else "no usable rise"))
+        print("")
+        print("A step taken while the machine is turning is not a standstill step: the d axis fills "
+              "while the q current rises, and the first-order fit has nothing to fit. The fit "
+              "refuses rather than returning a biased R.")
+        return rows
     rep = autotune.report(motor_mod.EXAMPLES, names=args.motors, bandwidth_hz=args.bandwidth,
                           noise_levels=tuple(args.noise), seeds=args.seeds)
     if args.json:
@@ -548,6 +576,9 @@ def main():
     at.add_argument("--noise", type=float, nargs="+",
                     default=[0.0, 0.02, autotune.NOISE_A, 0.1], help="rms sense noise levels, A")
     at.add_argument("--seeds", type=int, default=10)
+    at.add_argument("--we-hz", type=float, nargs="+",
+                    help="fit one recorded step per motor at these electrical frequencies, Hz, "
+                         "instead of the full report; 0 is standstill")
     at.add_argument("--json", action="store_true")
     at.set_defaults(func=cmd_autotune)
 

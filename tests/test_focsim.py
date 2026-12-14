@@ -468,6 +468,26 @@ check("the recording says which frequency it was made at",
       autotune.record_step(m, we_rad_s=700.0)["we_rad_s"] == 700.0
       and autotune.record_step(m)["we_rad_s"] == 0.0)
 
+# the CLI has to reach the standstill refusal too, not just the library
+import argparse as _argparse
+from focsim import __main__ as _cli
+
+
+def _autotune_args(we_hz, motors=("2207-drone",)):
+    return _argparse.Namespace(we_hz=we_hz, motors=list(motors), noise=[0.0], json=False,
+                               bandwidth=800.0, seeds=10)
+
+
+_cli_rows = _cli.cmd_autotune(_autotune_args([0.0, 200.0]))
+check("the CLI fits a standstill step", _cli_rows[0]["fit"] and abs(_cli_rows[0]["R_ohm"] - 0.12) < 0.002,
+      _cli_rows[0])
+check("and the same step at 200 Hz comes back with no fit",
+      not _cli_rows[1]["fit"] and _cli_rows[1]["R_ohm"] is None, _cli_rows[1])
+_cli_turning = _cli.cmd_autotune(_autotune_args([0.0, 700.0], motors=("5065-hub",)))
+check("the CLI recording reports the frequency it was made at",
+      all(abs(r["recording_we_hz"] - r["we_hz"]) < 1e-9 for r in _cli_turning),
+      [(r["we_hz"], r["recording_we_hz"]) for r in _cli_turning])
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

@@ -475,6 +475,17 @@ the q axis is no longer the whole plant: `vd` is zero, so the d axis fills up to
 the step runs, and the q response stops being a first-order curve. The fit does not come back with a
 biased R. It comes back with nothing.
 
+```bash
+python3 -m focsim autotune --we-hz 0 200 700 --motors 2207-drone
+```
+
+```
+motor         we (Hz)    R (ohm)    L (uH)   fit
+2207-drone          0     0.1200      44.8   ok
+2207-drone        200          -         -   no usable rise
+2207-drone        700          -         -   no usable rise
+```
+
 | electrical frequency | fit |
 | --- | --- |
 | 0 Hz | R to 0.00%, L to 0.33% |
@@ -532,13 +543,10 @@ python3 -m focsim cascade --delay-sweep --delay-ms 2.0   # what a stale speed me
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 
 #    the same step taken while the machine is already turning: no fit, rather than a wrong one
-python3 -c "
-from focsim import autotune, motor as m
-for hz in (0, 200, 700):
-    print(hz, autotune.fit_step(autotune.record_step(m.EXAMPLES['2207-drone'], we_rad_s=hz*6.283185)) is not None)"
+python3 -m focsim autotune --we-hz 0 200 700    # standstill fits; off standstill the fit refuses
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 87 checks, one of which reads the design table above
+python3 tests/test_focsim.py      # 90 checks, one of which reads the design table above
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -559,8 +567,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
 - **The sensing model is one knob.** Current-sense noise is Gaussian with an assumed level and the
-  filter is first order; quantisation, encoder delay and the observer's own dynamics are absent, so
-  the real loop is still a little worse than this one.
+  filter is first order; quantisation and the observer's own dynamics are absent, so the real loop is
+  still a little worse than this one. The speed loop can be handed a delay in whole loop periods
+  (`speed_delay_steps`, and `cascade --delay-sweep` measures what it costs), but that is a pure
+  transport delay, not an encoder or an observer: neither is modelled, and the current loop's own
+  feedback path still has none.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here adapts them as the bus sags or the motor heats.
 - **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
 - **The autotune recording is synthetic.** It is made by the same first-order model that is then
