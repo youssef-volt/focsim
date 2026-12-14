@@ -191,28 +191,30 @@ def fig_sweep():
 
 def fig_windup():
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.4, 5.0), dpi=170)
-    for key, color, label in (("anti_windup", GREEN, "anti-windup on"),
-                              ("windup", ACCENT, "anti-windup off")):
-        tr = WIND[key]["trace"]
-        ax1.plot([p["t"] * 1000 for p in tr], [p["i"] for p in tr], color=color, lw=2.0,
-                 label="%s, %.0f%% overshoot" % (label, WIND[key]["overshoot_pct"] or 0.0))
-        ax2.plot([p["t"] * 1000 for p in tr], [p["v"] for p in tr], color=color, lw=1.6, label=label)
+    styles = (("none", ACCENT, "-", "no anti-windup"),
+              ("conditional", GREEN, "-", "conditional integration"),
+              ("backcalc", TEAL, "-", "back-calculation, Tt = Kp/Ki"))
+    for key, color, ls, label in styles:
+        w = WIND[key]
+        tr = w["trace"]
+        ax1.plot([p["t"] * 1000 for p in tr], [p["i"] for p in tr], color=color, lw=2.0, ls=ls,
+                 label="%s: %.0f%% overshoot, %.2f ms" % (label, w["overshoot_pct"] or 0.0,
+                                                          (w["settling_s"] or 0.0) * 1000))
+        ax2.plot([p["t"] * 1000 for p in tr], [p["u"] for p in tr], color=color, lw=1.8, ls=ls,
+                 label=label)
     ax1.axhline(WIND["i_ref"], color=SLATE, lw=0.9, ls=":")
     ax1.text(0.15, WIND["i_ref"] + 0.8, "20 A reference", fontsize=9, color=SLATE)
     ax1.set_xlabel("time (ms)")
     ax1.set_ylabel("q-axis current (A)")
     ax1.set_title("20 A step on a small bus: the controller runs out of volts", loc="left",
                   fontsize=12, fontweight="bold", pad=10)
-    ax1.legend(loc="lower right", frameon=False, fontsize=9)
+    ax1.legend(loc="lower right", frameon=False, fontsize=8.6)
 
-    ax2.axhline(WIND["vmax"], color=SLATE, lw=1.1, ls="--")
-    ax2.text(0.1, WIND["vmax"] * 0.9, "%.1f V limit (Vdc/sqrt(3))" % WIND["vmax"], fontsize=9, color=SLATE)
-    ax2.axhline(-WIND["vmax"], color=SLATE, lw=1.1, ls="--")
     ax2.set_xlabel("time (ms)")
-    ax2.set_ylabel("commanded voltage (V)")
-    ax2.set_title("The integrator keeps charging while the output is pinned", loc="left",
-                  fontsize=12, fontweight="bold", pad=10)
-    ax2.legend(loc="lower right", frameon=False, fontsize=9)
+    ax2.set_ylabel("integrator state (A)")
+    ax2.set_title("what each strategy does to the integrator", loc="left", fontsize=12,
+                  fontweight="bold", pad=10)
+    ax2.legend(loc="lower right", frameon=False, fontsize=8.6)
     fig.tight_layout()
     out = os.path.join(ROOT, "results", "windup.png")
     fig.savefig(out)

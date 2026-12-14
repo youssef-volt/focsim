@@ -17,20 +17,31 @@ import math
 from . import loops
 
 
-def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup):
-    """One PI update with conditional integration. Returns (voltage, integrator)."""
+def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
+    """One PI update. Returns (voltage, integrator).
+
+    ``anti_windup`` picks what happens when the voltage saturates: ``True`` is conditional
+    integration (stop charging the integrator), ``"backcalc"`` is back-calculation (track the
+    integrator to the voltage actually applied, with time constant ``tracking_s``), ``False`` is
+    nothing at all, which is the case the figure uses as the control.
+    """
     trial = integ + Ki * Ts * err
     v = Kp * err + trial
     if v > vmax or v < -vmax:
-        v = vmax if v > 0 else -vmax
-        if anti_windup and (err > 0) == (v > 0):
+        v_sat = vmax if v > 0 else -vmax
+        if anti_windup == "backcalc":
+            tt = tracking_s if tracking_s else Ts
+            trial += (Ts / tt) * (v_sat - v)
+        elif anti_windup and (err > 0) == (v_sat > 0):
             trial = integ          # do not keep charging an integrator that is already at the stop
+        v = v_sat
     return v, trial
 
 
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
-                     delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None):
+                     delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
+                     tracking_s=None):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -67,7 +78,8 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
             i_meas_f += alpha * (i_meas - i_meas_f)
             i_meas = i_meas_f
         err = i_ref - i_meas
-        v_cmd, integ = _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup)
+        v_cmd, integ = _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup,
+                                tracking_s if tracking_s is not None else Kp / Ki)
         if vq:
             vq.append(v_cmd)
             v = vq.pop(0)
@@ -76,7 +88,7 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
         for _ in range(substeps):
             i += (v - motor["R"] * i - bemf) / motor["L"] * dt
             t += dt
-        trace.append({"t": round(t, 7), "i": i, "v": v})
+        trace.append({"t": round(t, 7), "i": i, "v": v, "u": integ})
     return {"bandwidth_hz": bandwidth_hz, "Kp": Kp, "Ki": Ki, "i_ref": i_ref,
             "anti_windup": anti_windup, "fsw": fsw, "vmax": vmax,
             "delay_samples": delay_samples, "noise_a": noise_a, "filter_hz": filter_hz,

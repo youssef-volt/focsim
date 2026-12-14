@@ -63,10 +63,38 @@ The left column is the loop gain of the 1 kHz design, solid with the delay and d
 One motor, one delay, swept over bandwidth. The margin falls almost linearly with bandwidth, because the delay contributes phase proportional to frequency: 65 degrees at 700 Hz, 54 at 1 kHz, 36 at 1.5 kHz, and none left at 2.5 kHz. The overshoot follows the margin down and then falls off a cliff: 8% at 700 Hz, 31% at 1 kHz, 281% at 2 kHz. For this motor and this delay, 700 Hz is the last design that stays under 10%.
 
 <p align="center">
-  <img src="results/windup.png" alt="current step into the voltage limit with and without anti-windup, and the commanded voltage" width="880">
+  <img src="results/windup.png" alt="left: the 20 A step into the voltage limit under three integrator strategies; right: the integrator state, which winds up to 3.6 A with no anti-windup, stays clamped under conditional integration, and tracks the applied voltage under back-calculation" width="880">
 </p>
 
-A 20 A step on a small 8.5 V bus asks for more volts than the drive has, for the first fraction of a millisecond. With the integrator free to keep charging, the loop overshoots by 25% and takes longer to settle; conditional integration brings it to 0%. The right panel shows why: the output is pinned at 4.9 V while the integrator is still winding up behind it.
+A 20 A step on a small 8.5 V bus asks for more volts than the drive has, for the first fraction of a
+millisecond. Three answers to that nonlinearity, measured on the same step:
+
+| what the integrator does when the voltage saturates | overshoot | settling to 2% |
+| --- | --- | --- |
+| nothing | 25.3% | 1.30 ms |
+| conditional integration (stop charging) | 0.0% | 1.45 ms |
+| back-calculation, tracking time constant `Kp/Ki` | 13.5% | 0.95 ms |
+
+Conditional integration is the textbook answer and it is the one that overshoots least, but it is
+also the slowest to settle, because the integrator has to unwind the whole way back at the error's
+own rate. Back-calculation tracks the integrator to the voltage actually applied instead, and pays
+for its 0.95 ms with 13.5% overshoot. Which of the two you want is a choice about overshoot against
+settling, not a right answer.
+
+The tracking time constant is the knob that moves you along that trade:
+
+| `Tt` as a multiple of `Kp/Ki` | overshoot | settling |
+| --- | --- | --- |
+| 0.1 | 0.0% | 1.50 ms |
+| 0.25 | 0.0% | 1.45 ms |
+| 0.5 | 6.0% | 1.00 ms |
+| 1 | 13.5% | 0.95 ms |
+| 2 | 18.8% | 1.20 ms |
+| 4 | 22.2% | 1.25 ms |
+
+Short tracking is conditional integration in disguise, long tracking is no anti-windup at all, and
+the fastest settling sits at `Tt = Kp/Ki`, which is the electrical time constant. `python3 -m focsim
+report` writes the three traces and the sweep to `results/windup.json`.
 
 <p align="center">
   <img src="results/speed_loop.png" alt="speed step to 100 rad/s with a load step, and the current command during it" width="880">

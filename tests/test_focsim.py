@@ -238,6 +238,47 @@ err_pct = (bias["R_ohm"] - m["R"]) / m["R"] * 100.0
 check("autotune: a 5% voltage error shows as -4.8% in R", -5.6 < err_pct < -4.0,
       "%.2f%%" % err_pct)
 
+# 27. back-calculation trades overshoot for settling time against conditional integration
+m20 = motor_mod.get("2207-drone")
+pi20 = loops.current_pi(m20, 1000.0)
+tt = pi20["Kp"] / pi20["Ki"]
+runs = {}
+for key, aw, tracking in (("none", False, None), ("cond", True, None),
+                          ("back", "backcalc", tt)):
+    run = sim.sim_current_step(m20, 1000.0, i_ref=20.0, t_end=0.004, vmax=4.9,
+                               anti_windup=aw, tracking_s=tracking)
+    sm = metrics.step_metrics(run["trace"], "i", 20.0)
+    runs[key] = {"over": sm["overshoot_pct"], "settle": sm["settling_s"],
+                 "peak": max(p["i"] for p in run["trace"]),
+                 "u_max": max(p["u"] for p in run["trace"])}
+check("backcalc settles faster than conditional",
+      runs["back"]["settle"] < runs["cond"]["settle"],
+      "%.2f vs %.2f ms" % (runs["back"]["settle"] * 1000, runs["cond"]["settle"] * 1000))
+check("backcalc overshoots more than conditional",
+      runs["back"]["over"] > runs["cond"]["over"],
+      "%.1f vs %.1f %%" % (runs["back"]["over"], runs["cond"]["over"]))
+check("no anti-windup is the worst of the three",
+      runs["none"]["over"] > runs["back"]["over"] and runs["none"]["peak"] > runs["back"]["peak"],
+      "%.1f%% peak %.2f A" % (runs["none"]["over"], runs["none"]["peak"]))
+check("the integrator winds up furthest with no anti-windup",
+      runs["none"]["u_max"] > runs["back"]["u_max"] > runs["cond"]["u_max"],
+      "%.2f / %.2f / %.2f A" % (runs["none"]["u_max"], runs["back"]["u_max"], runs["cond"]["u_max"]))
+
+# 28. the tracking time constant walks the trade: short is conditional, long is nothing at all
+overs = []
+for mult in (0.1, 1.0, 4.0):
+    run = sim.sim_current_step(m20, 1000.0, i_ref=20.0, t_end=0.004, vmax=4.9,
+                               anti_windup="backcalc", tracking_s=mult * tt)
+    overs.append(metrics.step_metrics(run["trace"], "i", 20.0)["overshoot_pct"])
+check("a longer tracking time constant overshoots more",
+      overs[0] < overs[1] < overs[2], ["%.1f%%" % o for o in overs])
+check("very short tracking looks like conditional integration", overs[0] < 0.5,
+      "%.1f%%" % overs[0])
+
+# 29. the trace carries the integrator, so the figure can show what it does
+check("the current trace records the integrator",
+      all("u" in p for p in run["trace"]) and len(run["trace"]) > 10)
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

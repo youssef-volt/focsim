@@ -242,23 +242,46 @@ def cmd_report(args):
             "overshoot_target_pct": OVERSHOOT_TARGET_PCT,
         }, "motors": rows}, fh, indent=1)
 
-    # windup: same motor, pushed hard enough that the voltage limit bites
+    # windup: same motor, pushed hard enough that the voltage limit bites.
+    # Three answers to the same nonlinearity, plus the tracking time constant swept, because
+    # back-calculation's whole behaviour is decided by that one number.
     m = motor_mod.get("2207-drone")
-    # a 20 A step on a small bus: 8.5 V DC gives a 4.9 V space-vector limit, and the
-    # controller asks for more than that for the first fraction of a millisecond
     wind = {"i_ref": 20.0, "vmax": 4.9, "bandwidth_hz": 1000.0,
-            "bus_note": "8.5 V bus, so Vdc/sqrt(3) = 4.9 V"}
-    for anti in (True, False):
+            "bus_note": "8.5 V bus, so Vdc/sqrt(3) = 4.9 V",
+            "strategies": ["none", "conditional", "backcalc"],
+            "tracking_note": "backcalc tracking time constant, as a multiple of Kp/Ki = L/R"}
+    pi = loops.current_pi(m, wind["bandwidth_hz"])
+    tt_unit = pi["Kp"] / pi["Ki"]
+    for key, aw, tt in (("none", False, None),
+                        ("conditional", True, None),
+                        ("backcalc", "backcalc", tt_unit)):
         run = sim.sim_current_step(m, wind["bandwidth_hz"], i_ref=20.0, t_end=0.004,
-                                   anti_windup=anti, vmax=wind["vmax"],
+                                   anti_windup=aw, vmax=wind["vmax"], tracking_s=tt,
                                    fsw=FSW_HZ, delay_samples=int(DELAY_SAMPLES))
         sm = metrics.step_metrics(run["trace"], "i", 20.0)
-        wind["anti_windup" if anti else "windup"] = {
-            "trace": [{"t": p["t"], "i": p["i"], "v": p["v"]} for p in run["trace"][::2]],
+        wind[key] = {
+            "anti_windup": key,
+            "tracking_s": tt,
+            "trace": [{"t": p["t"], "i": p["i"], "v": p["v"], "u": p["u"]}
+                      for p in run["trace"][::2]],
             "overshoot_pct": sm.get("overshoot_pct"),
             "settling_s": sm.get("settling_s"),
             "rise_s": sm.get("rise_s"),
+            "peak_a": max(p["i"] for p in run["trace"]),
         }
+    wind["tracking_sweep"] = []
+    for mult in (0.1, 0.25, 0.5, 1.0, 2.0, 4.0):
+        run = sim.sim_current_step(m, wind["bandwidth_hz"], i_ref=20.0, t_end=0.004,
+                                   anti_windup="backcalc", vmax=wind["vmax"],
+                                   tracking_s=mult * tt_unit, fsw=FSW_HZ,
+                                   delay_samples=int(DELAY_SAMPLES))
+        sm = metrics.step_metrics(run["trace"], "i", 20.0)
+        wind["tracking_sweep"].append({
+            "tracking_over_kp_ki": mult,
+            "overshoot_pct": sm.get("overshoot_pct"),
+            "settling_s": sm.get("settling_s"),
+            "peak_a": max(p["i"] for p in run["trace"]),
+        })
     with open(os.path.join(out, "windup.json"), "w") as fh:
         json.dump(wind, fh, indent=1)
 
