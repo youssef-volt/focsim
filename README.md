@@ -225,8 +225,7 @@ python3 -m focsim coupling --speed --limit 4.0 --load 0.02
 ```
 
 ```
-2207 drone motor (drivetrain-scale), speed reference 300 rad/s (334 Hz electrical),
-current limit 4.0 A, load step 0.020 N m:
+2207 drone motor (drivetrain-scale), speed reference 300 rad/s (334 Hz electrical), current limit 4.0 A, load step 0.020 N m:
 
 | how the cascade is run | settles at | error | iq | id | |i| | copper loss |
 | --- | --- | --- | --- | --- | --- | --- |
