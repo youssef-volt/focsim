@@ -187,7 +187,6 @@ it fills up with speed:
 ```bash
 python3 -m focsim sensing --noise 0.3
 python3 -m focsim coupling --motor 5065-hub
-python3 -m focsim coupling --speed --limit 4.0 --load 0.02
 ```
 
 ```
@@ -241,6 +240,32 @@ same gains, 11% slower at this operating point, and drawing 15% more current to 
 2.21 A of a 4.0 A budget is going into a component that produces no torque. The copper loss rises
 with it, which is the part of the cost that turns into heat rather than into a worse number on a
 plot.
+
+That is one operating point, and the obvious next question is whether your own is affected. It turns
+on one number - how much of the current budget the d axis is taking - so the same comparison is swept
+across the limit:
+
+```bash
+python3 -m focsim coupling --sweep-limits --load 0.02
+```
+
+```
+| current limit | single axis | no d control | shortfall | id | |i| | copper loss |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3.0 A | 208.9 rad/s | 146.4 rad/s | 29.9% | 1.08 A | 3.01 A | 1.08 W |
+| 3.6 A | 284.3 rad/s | 212.7 rad/s | 25.2% | 1.76 A | 3.60 A | 1.56 W |
+| 4.0 A | 284.3 rad/s | 253.0 rad/s | 11.0% | 2.21 A | 4.00 A | 1.92 W |
+| 5.0 A | 284.3 rad/s | 284.3 rad/s | 0.0% | 2.59 A | 4.34 A | 2.26 W |
+| 6.0 A | 284.3 rad/s | 284.3 rad/s | 0.0% | 2.59 A | 4.34 A | 2.26 W |
+| 8.0 A | 284.3 rad/s | 284.3 rad/s | 0.0% | 2.59 A | 4.34 A | 2.26 W |
+```
+
+The shortfall is worst at the tightest limit - 30% at 3.0 A, where the d axis takes 1.08 A of a 3.0 A
+budget - and it disappears at 5.0 A, above which the q axis still gets everything it asks for and the
+missing d axis is a thermal problem rather than a control problem. Copper loss rises even where the
+speed does not: at 5.0 A the two-axis run burns 2.26 W where the single-axis model says 1.45 W, for
+the same speed. So the single-axis default is honest at a loose current limit and optimistic at a
+tight one, which is where a small drive spends its time.
 
 `two_axis` and `d_control` default to the single-axis model, so every result committed before this
 existed is unchanged: switching the default is a separate change that has to regenerate the cascade,
@@ -436,6 +461,9 @@ python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
 
 # 6. measure what the missing d axis would cost at the speeds the bus allows
 python3 -m focsim coupling --motor 5065-hub
+# ... and in the speed cascade, at one operating point and across the current limit
+python3 -m focsim coupling --speed --limit 4.0 --load 0.02
+python3 -m focsim coupling --sweep-limits --load 0.02
 
 # 7. what a negative d-axis current buys above base speed
 python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10

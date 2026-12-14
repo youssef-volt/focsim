@@ -372,6 +372,25 @@ check("decoupling recovers the single-axis answer", abs(fixed["final_w"] - one["
 check("the speed comparison renders a table", "copper loss" in coupling.speed_markdown(rep_speed)
       and "no d controller" in coupling.speed_markdown(rep_speed))
 
+# 38. how the gap closes as the current limit opens: the drift costs speed only while the budget binds
+sweep = coupling.limit_sweep(m)
+shortfalls = [r["shortfall_pct"] for r in sweep["rows"]]
+check("a tighter current limit makes the missing d axis cost more speed",
+      shortfalls[0] > shortfalls[2] > 0.0,
+      ["%.1f%%" % v for v in shortfalls])
+check("the shortfall goes to zero once the budget is loose enough", min(shortfalls) <= 1.0,
+      "min %.1f%%" % min(shortfalls))
+safe = sweep["safe_from_a"]
+at_safe = next(r for r in sweep["rows"] if r["i_max_a"] == safe)
+check("at the safe limit the two runs reach the same speed",
+      abs(at_safe["no_d_control_w"] - at_safe["single_axis_w"]) < 0.5,
+      "%.1f vs %.1f rad/s" % (at_safe["no_d_control_w"], at_safe["single_axis_w"]))
+check("the drift still costs copper loss where it costs no speed",
+      at_safe["copper_loss_w"] > at_safe["single_axis_loss_w"],
+      "%.2f vs %.2f W" % (at_safe["copper_loss_w"], at_safe["single_axis_loss_w"]))
+check("the limit sweep renders a table", "copper loss" in coupling.limit_sweep_markdown(sweep)
+      and "%.1f A" % safe in coupling.limit_sweep_markdown(sweep))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

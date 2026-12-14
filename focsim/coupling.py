@@ -205,3 +205,63 @@ def speed_markdown(rep):
                      100.0 * (worst["current_vs_single_axis"] - 1.0),
                      worst["id_a"], rep["i_max"]))
     return "\n".join(lines)
+
+
+def limit_sweep(motor, limits=(3.0, 3.6, 4.0, 5.0, 6.0, 8.0), **kw):
+    """How much the single-axis model misses as the current limit starts to bind.
+
+    The comparison above is one operating point. The question a reader has next is whether their own
+    operating point is affected, and the answer turns on one number: how much of the limit the d axis
+    is taking. Below the point where the vector limit binds, the drift costs loss and nothing else -
+    the speed the loop reaches is the same. Above it the q axis has to give up current, and the
+    single-axis model keeps promising a speed the machine cannot hold.
+    """
+    rows = []
+    for lim in limits:
+        rep = speed_comparison(motor, i_max=lim, **kw)
+        one, drift, fixed = rep["cases"]
+        rows.append({
+            "i_max_a": lim,
+            "single_axis_w": one["final_w"],
+            "no_d_control_w": drift["final_w"],
+            "decoupled_w": fixed["final_w"],
+            "shortfall_pct": 100.0 * (one["final_w"] - drift["final_w"]) / one["final_w"],
+            "id_a": drift["id_a"],
+            "id_share_pct": 100.0 * drift["id_a"] / lim,
+            "magnitude_a": drift["current_magnitude_a"],
+            "copper_loss_w": drift["copper_loss_w"],
+            "single_axis_loss_w": one["copper_loss_w"],
+        })
+    # the smallest limit at which the single-axis answer is within 1% of the two-axis one: below it
+    # the drift costs speed, above it the drift costs loss and nothing else
+    safe = [r["i_max_a"] for r in rows if r["shortfall_pct"] <= 1.0]
+    return {"motor": motor.get("label", motor.get("name")), "rows": rows,
+            "safe_from_a": min(safe) if safe else None,
+            "worst": max(rows, key=lambda r: r["shortfall_pct"])}
+
+
+def limit_sweep_markdown(rep):
+    lines = ["| current limit | single axis | no d control | shortfall | id | |i| | copper loss |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        lines.append("| %.1f A | %.1f rad/s | %.1f rad/s | %.1f%% | %.2f A | %.2f A | %.2f W |" % (
+            r["i_max_a"], r["single_axis_w"], r["no_d_control_w"], r["shortfall_pct"],
+            r["id_a"], r["magnitude_a"], r["copper_loss_w"]))
+    lines.append("")
+    safe, worst = rep["safe_from_a"], rep["worst"]
+    if safe is None:
+        lines.append("No limit in this range is loose enough for the single-axis answer to hold: the "
+                     "shortfall is at least %.0f%%, worst at %.1f A." % (
+                         min(r["shortfall_pct"] for r in rep["rows"]), worst["i_max_a"]))
+    else:
+        at_safe = next(r for r in rep["rows"] if r["i_max_a"] == safe)
+        lines.append("The shortfall is worst at the tightest limit - %.0f%% at %.1f A, where the d "
+                     "axis takes %.2f A of a %.1f A budget - and it disappears at %.1f A, above "
+                     "which the q axis still gets everything it asks for and the missing d axis is a "
+                     "thermal problem rather than a control problem. Copper loss rises even where the "
+                     "speed does not: at %.1f A the two-axis run burns %.2f W where the single-axis "
+                     "model says %.2f W, for the same speed." % (
+                         worst["shortfall_pct"], worst["i_max_a"], worst["id_a"],
+                         worst["i_max_a"], safe, safe, at_safe["copper_loss_w"],
+                         at_safe["single_axis_loss_w"]))
+    return "\n".join(lines)
