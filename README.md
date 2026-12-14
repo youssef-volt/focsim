@@ -216,6 +216,53 @@ The noise level is **assumed**, not measured: 0.30 A rms, roughly 3% of a 10 A r
 part of the split: noise sets the ripple, the filter corner sets the margin, and they are the same
 knob.
 
+## Field weakening above base speed
+
+The coupling section found the speed at which the bus runs out. Past that point the drive is
+voltage-limited and iq cannot follow its reference any more, unless the d axis gives something up:
+a negative id pushes flux out of the machine, lowers the back-EMF at the same speed, and buys
+speed. It is not free, because id comes out of the same current circle as iq.
+
+```bash
+python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
+```
+
+```
+| electrical speed | mechanical speed | id needed | bus used | fits |
+| --- | --- | --- | --- | --- |
+| 218 Hz | 1872 rpm | -8.66 A | 95% | yes |
+| 223 Hz | 1910 rpm | -8.66 A | 97% | yes |
+| 227 Hz | 1947 rpm | -8.66 A | 99% | yes |
+| 232 Hz | 1985 rpm | -8.66 A | 101% | no |
+| 236 Hz | 2022 rpm | -8.66 A | 102% | no |
+
+Base speed 218 Hz (1872 rpm), field-weakened ceiling 230 Hz (1974 rpm): +5.4%, at an id of
+-8.66 A.
+```
+
+<p align="center">
+  <img src="results/fieldweakening.png" alt="left: the current circle and the voltage ellipses at 218 and 230 Hz, with the same iq reached at id = -8.7 A; right: base speed against field-weakened speed for the three example motors, +5.4, +6.0 and +0.1 percent" width="900">
+</p>
+
+<p align="center">
+  <sub>Left: at base speed the iq = 5 A point sits inside the voltage limit with id = 0. At 230 Hz
+  the limit has moved left and the same iq only fits at id = -8.7 A. Right: what that is worth on
+  the three example motors, from 10 A of headroom.</sub>
+</p>
+
+The honest headline is that it is worth about 6%, not the factor of two a textbook chapter suggests,
+and the reason is in the motor parameters: these machines have little inductance for their back-EMF
+constant, so the flux an id of -8.66 A cancels is small next to the flux the magnets already make.
+The high-resistance servo gets nothing at all, 0.1%, because its current headroom is spent on
+holding iq rather than on cancelling flux.
+
+Two smaller things this pins down. The base speed here is the exact root of
+`(we L iq)^2 + (R iq + ke we)^2 = vmax^2`, which is 218 Hz; adding the two voltage terms instead of
+squaring them, as the coupling sweep does, gives 212 Hz. The linear version is the conservative one,
+and it is now checked against the exact root in the test file. And the ceiling is a one-dimensional
+search, because for a fixed speed the voltage magnitude is a quadratic in id with a closed-form
+minimum, so the best id is computed rather than stepped.
+
 ## Reproduce it
 
 ```bash
@@ -238,13 +285,16 @@ python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
 # 6. measure what the missing d axis would cost at the speeds the bus allows
 python3 -m focsim coupling --motor 5065-hub
 
-# 7. what current-sense noise costs, and what the filter that hides it costs
+# 7. what a negative d-axis current buys above base speed
+python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
+
+# 8. what current-sense noise costs, and what the filter that hides it costs
 python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
 
-# 8. tests, no pytest needed
+# 9. tests, no pytest needed
 python3 tests/test_focsim.py
 
-# 9. prove the page and the package agree
+# 10. prove the page and the package agree
 python3 tools/parity_check.py
 ```
 
@@ -257,6 +307,9 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
+- **Field weakening is steady state.** It solves the dq voltage equations at each speed; there is
+  no controller behind the id it reports, no saturation (L is a constant, and saturation is what
+  limits real field weakening), and no thermal limit on holding id continuously.
 - **Linear dq model only.** No magnetic saturation, no cross coupling between the d and q axes, no temperature. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
 - **The sensing model is one knob.** Current-sense noise is Gaussian with an assumed level and the
@@ -280,7 +333,9 @@ focsim/loops.py         PI design, loop transfer functions, margins, bandwidth
 focsim/sim.py           discrete-time current loop and speed loop simulation
 focsim/coupling.py         both axes with the cross terms, to measure what the single axis misses
 focsim/metrics.py       rise time, overshoot, settling, load dip
-focsim/__main__.py      CLI: design, report
+focsim/sensing.py       current-sense noise and what the feedback filter costs
+focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations
+focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening
 tests/test_focsim.py    runs without pytest
 tools/make_figures.py   rebuilds every README figure from results/
 tools/build_demo.py     builds demo/index.html from engine.js and the presets

@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import coupling, loops, metrics, motor as motor_mod, sensing, sim
+from focsim import coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim
 
 fails = []
 
@@ -161,6 +161,43 @@ check("filtering costs phase margin",
 pms = [r["phase_margin_deg"] for r in rep["rows"]]
 check("margin falls as the filter corner falls", all(b <= a + 1e-9 for a, b in zip(pms, pms[1:])),
       " ".join("%.0f" % p for p in pms))
+
+# 19. the closed-form base speed agrees with a numeric scan of the voltage
+hub_motor = motor_mod.get("5065-hub")
+we_exact = fw.max_we_without_field_weakening(hub_motor, 5.0)
+scan = None
+for k in range(4001):
+    we = we_exact * 0.9 * (1.3 ** (k / 4000.0))
+    if fw.voltage(hub_motor, 0.0, 5.0, we)["fits"]:
+        scan = we
+check("base speed matches a numeric scan", scan is not None and abs(scan / we_exact - 1) < 0.01,
+      "%.1f vs %.1f rad/s" % (scan or 0, we_exact))
+
+# 20. field weakening never costs speed, and the id it uses is inside the current circle
+for name in ("5065-hub", "2207-drone", "servo-small"):
+    mo = motor_mod.get(name)
+    base = fw.max_we_without_field_weakening(mo, 5.0)
+    top = fw.max_we_with_field_weakening(mo, 5.0, 10.0)
+    check("%s: field weakening extends the speed" % name, top >= base - 1e-9,
+          "%.1f -> %.1f Hz" % (base / 6.283185, top / 6.283185))
+    id_top = fw.best_id(mo, 5.0, top, 10.0)
+    check("%s: id stays inside the current circle" % name,
+          -1e-9 <= -id_top <= (10.0 ** 2 - 25.0) ** 0.5 + 1e-9,
+          "%+.3f A" % id_top)
+
+# 21. more current headroom buys more speed
+small = fw.report(motor_mod.get("5065-hub"), "hub", iq_a=5.0, imax_a=6.0)
+big = fw.report(motor_mod.get("5065-hub"), "hub", iq_a=5.0, imax_a=20.0)
+check("more headroom, more field weakening", big["top_hz"] > small["top_hz"],
+      "%.0f vs %.0f Hz" % (big["top_hz"], small["top_hz"]))
+
+# 22. the conservative linear estimate is below the exact root, which is what the coupling sweep used
+for name in ("5065-hub", "2207-drone"):
+    mo = motor_mod.get(name)
+    exact = fw.max_we_without_field_weakening(mo, 5.0)
+    linear = fw.linear_estimate_we(mo, 5.0)
+    check("%s: the linear estimate is the conservative one" % name, linear < exact,
+          "%.1f vs %.1f rad/s" % (linear, exact))
 
 print()
 if fails:

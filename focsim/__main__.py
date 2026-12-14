@@ -9,7 +9,7 @@ import argparse
 import json
 import os
 
-from . import coupling, loops, metrics, motor as motor_mod, sensing, sim
+from . import coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -332,6 +332,21 @@ def cmd_report(args):
     return rows
 
 
+def cmd_fieldweakening(args):
+    """What a negative d-axis current buys above base speed, and what it costs in current."""
+    mo = motor_mod.get(args.motor)
+    rep = fieldweakening.report(mo, args.motor, iq_a=args.current, imax_a=args.imax)
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print(fieldweakening.to_markdown(rep))
+    print("")
+    print("Steady state only: the dq voltage equations, not a simulation. The gain is small here "
+          "because these motors have little inductance for their back-EMF constant; the id current "
+          "is the part that costs, since it comes out of the same current circle as iq.")
+    return rep
+
+
 def cmd_sensing(args):
     """What current-sense noise does, and what the filter that hides it costs."""
     mo = motor_mod.get(args.motor)
@@ -366,6 +381,14 @@ def main():
     c.add_argument("--bandwidth", type=float, default=1000.0)
     c.add_argument("--current", type=float, default=5.0)
     c.set_defaults(func=cmd_coupling)
+
+    fw = sub.add_parser("fieldweakening", help="speed a negative d-axis current buys")
+    fw.add_argument("--motor", default="5065-hub", choices=sorted(motor_mod.EXAMPLES))
+    fw.add_argument("--current", type=float, default=5.0, help="iq held, A")
+    fw.add_argument("--imax", type=float, default=fieldweakening.IMAX_A,
+                    help="peak current available, A")
+    fw.add_argument("--json", action="store_true")
+    fw.set_defaults(func=cmd_fieldweakening)
 
     se = sub.add_parser("sensing", help="current-sense noise and the cost of filtering it")
     se.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))

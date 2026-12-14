@@ -17,6 +17,8 @@ Run: python3 tools/make_figures.py
 import cmath
 import json
 import math
+
+from focsim import fieldweakening as fw
 import os
 import sys
 
@@ -286,9 +288,86 @@ def fig_sensing():
     print("wrote", out)
 
 
+def fig_fieldweakening():
+    """The current circle and the voltage ellipse: why a negative id buys speed."""
+    from focsim import motor as motor_mod
+    mo = motor_mod.get("5065-hub")
+    iq = 5.0
+    imax = 10.0
+    base = fw.max_we_without_field_weakening(mo, iq) / (2 * math.pi)
+    top = fw.max_we_with_field_weakening(mo, iq, imax) / (2 * math.pi)
+    R, L, ke, vmax = mo["R"], mo["L"], mo["ke"], mo["vmax"]
+
+    def ellipse(hz):
+        we = 2 * math.pi * hz
+        ids, iqs = [], []
+        for k in range(241):
+            i = -imax + 2 * imax * k / 240.0
+            A = R * R + (we * L) ** 2
+            B = -2 * R * we * L * i + 2 * we * L * (R * i + ke * we)
+            C = (we * L * i) ** 2 + (R * i + ke * we) ** 2 - vmax ** 2
+            disc = B * B - 4 * A * C
+            if disc < 0:
+                continue
+            for root in ((-B + math.sqrt(disc)) / (2 * A), (-B - math.sqrt(disc)) / (2 * A)):
+                if -imax - 0.5 <= root <= 0.5:
+                    ids.append(root); iqs.append(i)
+        return ids, iqs
+
+    fig, axes = plt.subplots(1, 2, figsize=(9.8, 4.7), gridspec_kw={"width_ratios": [1.0, 1.0]})
+    ax = axes[0]
+    t = [2 * math.pi * k / 240 for k in range(241)]
+    ax.plot([imax * math.cos(a) for a in t], [imax * math.sin(a) for a in t],
+            color=SLATE, lw=1.3, label="current circle (%.0f A)" % imax)
+    for hz, colour, name in ((base, TEAL, "voltage limit at base speed %.0f Hz" % base),
+                             (top, ACCENT, "voltage limit at %.0f Hz" % top)):
+        ids, iqs = ellipse(hz)
+        ax.plot(ids, iqs, color=colour, lw=2.0, label=name)
+    ax.scatter([0.0], [iq], color=TEAL, zorder=5, s=40)
+    id_top = fw.best_id(mo, iq, 2 * math.pi * top, imax)
+    ax.scatter([id_top], [iq], color=ACCENT, zorder=5, s=40)
+    ax.annotate("id = %+.1f A" % id_top, (id_top, iq), textcoords="offset points",
+                xytext=(-8, -16), ha="right", color=ACCENT, fontsize=9)
+    ax.set_xlabel("id (A)")
+    ax.set_ylabel("iq (A)")
+    ax.set_xlim(-imax * 1.05, imax * 1.05)
+    ax.set_ylim(-imax * 1.05, imax * 1.05)
+    ax.axhline(0.0, color=GRID, lw=0.8)
+    ax.axvline(0.0, color=GRID, lw=0.8)
+    ax.set_title("the same iq at a higher speed needs id", loc="left", fontsize=11.5,
+                 fontweight="bold", pad=10)
+    ax.legend(fontsize=8, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.20), ncol=1)
+
+    ax = axes[1]
+    names, bases, tops = [], [], []
+    for name in ("5065-hub", "2207-drone", "servo-small"):
+        m2 = motor_mod.get(name)
+        b = fw.max_we_without_field_weakening(m2, 5.0) / (2 * math.pi)
+        tp = fw.max_we_with_field_weakening(m2, 5.0, 10.0) / (2 * math.pi)
+        names.append(name); bases.append(b); tops.append(tp)
+    x = np.arange(len(names))
+    ax.bar(x - 0.2, bases, width=0.4, color=TEAL, label="base speed")
+    ax.bar(x + 0.2, tops, width=0.4, color=ACCENT, label="with field weakening")
+    for xi, b, tp in zip(x, bases, tops):
+        ax.text(xi + 0.2, tp * 1.02, "%+.1f%%" % (100 * (tp / b - 1)), ha="center", fontsize=8.5,
+                color=INK)
+    ax.set_xticks(x)
+    ax.set_xticklabels(names)
+    ax.set_ylabel("electrical speed (Hz)")
+    ax.set_title("what 10 A of headroom actually buys", loc="left", fontsize=11.5,
+                 fontweight="bold", pad=10)
+    ax.legend(fontsize=9, frameon=False)
+    fig.tight_layout()
+    out = os.path.join(ROOT, "results", "fieldweakening.png")
+    fig.savefig(out)
+    plt.close(fig)
+    print("wrote", out)
+
+
 if __name__ == "__main__":
     fig_current_loop()
     fig_sweep()
     fig_windup()
     fig_speed()
     fig_sensing()
+    fig_fieldweakening()
