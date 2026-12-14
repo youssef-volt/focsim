@@ -320,6 +320,58 @@ peaks = [r["peak_current_a"] for r in rep["rows"]]
 check("the peak current is above the reference limit at every ratio", min(peaks) > 10.0,
       "min %.2f A" % min(peaks))
 
+# 33. the d axis: the default is still the single-axis model, so every committed result stands
+one_axis = sim.sim_speed_step(m, 1000.0, 40.0, w_ref=300.0, t_end=0.05, i_max=4.0)
+check("the default speed step is still single-axis", one_axis["two_axis"] is False
+      and "id" not in one_axis["trace"][-1], str(one_axis["two_axis"]))
+
+# 34. wiring check: with a d PI holding id at zero, the two-axis plant reproduces the q-only one
+kw = dict(w_ref=300.0, t_end=0.30, i_max=4.0, load_torque_step=0.020)
+q_only = sim.sim_speed_step(m, 1000.0, 40.0, **kw)["trace"][-1]
+dec = sim.sim_speed_step(m, 1000.0, 40.0, two_axis=True, d_control="pi", **kw)["trace"][-1]
+check("a d PI makes the two-axis plant agree with the single-axis one",
+      abs(dec["w"] - q_only["w"]) < 0.5 and abs(dec["id"]) < 0.02,
+      "%.1f vs %.1f rad/s, id %.3f" % (q_only["w"], dec["w"], dec["id"]))
+
+# 35. left alone, the d current settles where the plant equations say it does
+drift = sim.sim_speed_step(m, 1000.0, 40.0, w_ref=300.0, t_end=0.30, i_max=6.0,
+                           load_torque_step=0.020, two_axis=True)["trace"][-1]
+predicted = coupling.steady_state_d_current(m, drift["i"], m["pole_pairs"] * drift["w"])
+check("the uncontrolled d current settles at we L iq / R", drift["id"] > 1.0
+      and abs(drift["id"] - predicted) < 0.35 * abs(predicted),
+      "%.2f A, plant says %.2f" % (drift["id"], predicted))
+
+# 36. the limit is on the vector, so the q axis cannot spend the d axis's current as well. The
+# reference is clamped, not the current: the same overshoot the single-axis model has against iq
+# shows up here against the vector magnitude, so the check is on the settling point and on the size
+# of the overshoot rather than on the peak.
+settled, peaks = [], []
+for d_control in ("none", "pi"):
+    tr = sim.sim_speed_step(m, 1000.0, 40.0, w_ref=300.0, t_end=0.20, i_max=3.6,
+                            load_torque_step=0.020, two_axis=True,
+                            d_control=d_control)["trace"]
+    mags = [(p["i"] ** 2 + p["id"] ** 2) ** 0.5 for p in tr]
+    settled.append(mags[-1])
+    peaks.append(max(mags))
+check("the two-axis runs settle on the vector current limit", max(settled) <= 3.6 * 1.01,
+      ["%.3f A" % v for v in settled])
+check("the vector current overshoots the limit by less than 40%", max(peaks) < 3.6 * 1.4,
+      ["%.2f A" % v for v in peaks])
+
+# 37. and the whole point: what the single-axis model cannot see
+rep_speed = coupling.speed_comparison(m)
+one, drift_case, fixed = rep_speed["cases"]
+check("the missing d axis costs speed at the current limit",
+      drift_case["final_w"] < one["final_w"] - 5.0,
+      "%.1f vs %.1f rad/s" % (drift_case["final_w"], one["final_w"]))
+check("the missing d axis costs copper loss too",
+      drift_case["copper_loss_w"] > one["copper_loss_w"],
+      "%.2f vs %.2f W" % (drift_case["copper_loss_w"], one["copper_loss_w"]))
+check("decoupling recovers the single-axis answer", abs(fixed["final_w"] - one["final_w"]) < 0.5,
+      "%.1f vs %.1f rad/s" % (fixed["final_w"], one["final_w"]))
+check("the speed comparison renders a table", "copper loss" in coupling.speed_markdown(rep_speed)
+      and "no d controller" in coupling.speed_markdown(rep_speed))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

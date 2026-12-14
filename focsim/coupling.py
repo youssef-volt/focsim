@@ -132,3 +132,76 @@ def report(motor, bandwidth_hz=1000.0, iq_ref=5.0):
             r["iq_error_no_decoupling_a"], r["id_decoupled_a"],
             "limited" if r["voltage_limited"] else "ok"))
     return "\n".join(lines)
+
+
+#: the three ways to run the speed cascade, as (label, kwargs for sim.speed_step)
+SPEED_CASES = (
+    ("single axis (this package's sim)", {}),
+    ("two axes, no d controller", {"two_axis": True}),
+    ("two axes, d PI and feedforward", {"two_axis": True, "d_control": "pi"}),
+)
+
+
+def speed_comparison(motor, current_bandwidth_hz=1000.0, speed_bandwidth_hz=40.0, w_ref=300.0,
+                     i_max=4.0, load_torque_step=0.020, t_end=0.30, fsw=20000.0):
+    """Run the same speed cascade three ways and report what the d axis costs.
+
+    The rest of the package simulates the q axis alone, so it cannot see the d-axis current that a
+    real machine draws when nothing holds it at zero. This runs the identical speed loop and gains
+    against the two-axis plant with vd = 0, and against the same plant with a d-axis PI and the
+    feedforward terms, and reports the three side by side. Copper loss is the winding's own R i^2 at
+    the final state, which is the part of the cost that shows up as heat rather than as speed.
+    """
+    from . import sim
+    out = []
+    for label, kw in SPEED_CASES:
+        r = sim.sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=w_ref,
+                               i_max=i_max, load_torque_step=load_torque_step, t_end=t_end,
+                               fsw=fsw, **kw)
+        last = r["trace"][-1]
+        iq = last["i"]
+        i_d = last.get("id", 0.0)
+        mag = math.hypot(iq, i_d)
+        out.append({
+            "label": label,
+            "final_w": last["w"],
+            "speed_error_pct": 100.0 * (w_ref - last["w"]) / w_ref,
+            "iq_a": iq, "id_a": i_d, "current_magnitude_a": mag,
+            "copper_loss_w": motor["R"] * (iq * iq + i_d * i_d),
+            "loss_vs_single_axis": None,
+            "current_vs_single_axis": None,
+        })
+    base = out[0]
+    for row in out:
+        row["loss_vs_single_axis"] = (row["copper_loss_w"] / base["copper_loss_w"]
+                                      if base["copper_loss_w"] else None)
+        row["current_vs_single_axis"] = (row["current_magnitude_a"] / base["current_magnitude_a"]
+                                        if base["current_magnitude_a"] else None)
+    return {"motor": motor.get("label", motor.get("name")), "w_ref": w_ref, "i_max": i_max,
+            "load_torque_step": load_torque_step, "pole_pairs": motor["pole_pairs"],
+            "electrical_hz": motor["electrical_hz_at"](w_ref), "cases": out}
+
+
+def speed_markdown(rep):
+    lines = ["%s, speed reference %.0f rad/s (%.0f Hz electrical), current limit %.1f A, "
+             "load step %.3f N m:" % (rep["motor"], rep["w_ref"], rep["electrical_hz"],
+                                      rep["i_max"], rep["load_torque_step"]), "",
+             "| how the cascade is run | settles at | error | iq | id | \\|i\\| | copper loss |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    for c in rep["cases"]:
+        lines.append("| %s | %.1f rad/s | %.1f%% | %.2f A | %.2f A | %.2f A | %.2f W |" % (
+            c["label"], c["final_w"], c["speed_error_pct"], c["iq_a"], c["id_a"],
+            c["current_magnitude_a"], c["copper_loss_w"]))
+    worst = max(rep["cases"], key=lambda c: c["speed_error_pct"])
+    base = rep["cases"][0]
+    lines.append("")
+    lines.append("The single-axis model and the decoupled run agree, which is the check that the "
+                 "two-axis plant is wired up correctly: with id held at zero the q axis is the only "
+                 "axis doing anything. The middle row is what the rest of this package cannot see - "
+                 "the same design, the same gains, %.0f%% slower at this operating point and drawing "
+                 "%.0f%% more current, because %.2f A of a %.1f A budget is going into a component "
+                 "that produces no torque." % (
+                     100.0 * (1.0 - worst["final_w"] / base["final_w"]),
+                     100.0 * (worst["current_vs_single_axis"] - 1.0),
+                     worst["id_a"], rep["i_max"]))
+    return "\n".join(lines)

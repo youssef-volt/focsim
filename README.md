@@ -187,6 +187,7 @@ it fills up with speed:
 ```bash
 python3 -m focsim sensing --noise 0.3
 python3 -m focsim coupling --motor 5065-hub
+python3 -m focsim coupling --speed --limit 4.0 --load 0.02
 ```
 
 ```
@@ -213,6 +214,39 @@ across the whole reachable range.
 The last row is the honest edge. At the bus ceiling the inverter saturates, the sweep stops being
 meaningful, and the table prints `limited` instead of a confident number. Above that speed the
 single-axis design is not merely optimistic, it does not apply.
+
+### The same question for the whole speed loop
+
+That section closes the current loop at a fixed speed. The speed cascade in `focsim/sim.py` had the
+same gap, so it now carries the d axis and the cross terms too, behind a flag:
+
+```bash
+python3 -m focsim coupling --speed --limit 4.0 --load 0.02
+```
+
+```
+2207 drone motor (drivetrain-scale), speed reference 300 rad/s (334 Hz electrical),
+current limit 4.0 A, load step 0.020 N m:
+
+| how the cascade is run | settles at | error | iq | id | |i| | copper loss |
+| --- | --- | --- | --- | --- | --- | --- |
+| single axis (this package's sim) | 284.3 rad/s | 5.2% | 3.48 A | 0.00 A | 3.48 A | 1.45 W |
+| two axes, no d controller | 253.0 rad/s | 15.7% | 3.33 A | 2.21 A | 4.00 A | 1.92 W |
+| two axes, d PI and feedforward | 284.3 rad/s | 5.2% | 3.48 A | 0.00 A | 3.48 A | 1.45 W |
+```
+
+The first and third rows agree, which is the check that the two-axis plant is wired up correctly:
+with `id` held at zero the q axis is the only axis doing anything, so the two models must produce the
+same run, and they do. The middle row is what the rest of this package could not see. Same design,
+same gains, 11% slower at this operating point, and drawing 15% more current to get there, because
+2.21 A of a 4.0 A budget is going into a component that produces no torque. The copper loss rises
+with it, which is the part of the cost that turns into heat rather than into a worse number on a
+plot.
+
+`two_axis` and `d_control` default to the single-axis model, so every result committed before this
+existed is unchanged: switching the default is a separate change that has to regenerate the cascade,
+windup and speed-step files and re-read their numbers.
+
 
 ## Your own motor
 
@@ -435,7 +469,7 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 - **Field weakening is steady state.** It solves the dq voltage equations at each speed; there is
   no controller behind the id it reports, no saturation (L is a constant, and saturation is what
   limits real field weakening), and no thermal limit on holding id continuously.
-- **Linear dq model only.** No magnetic saturation, no cross coupling between the d and q axes, no temperature. A real motor at high current has a different inductance than the one you typed in.
+- **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
 - **The sensing model is one knob.** Current-sense noise is Gaussian with an assumed level and the
   filter is first order; quantisation, encoder delay and the observer's own dynamics are absent, so

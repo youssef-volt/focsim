@@ -121,50 +121,101 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
 def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
                    t_end=0.30, fsw=20000.0, substeps=40, i_max=10.0,
                    load_torque_step=0.0, load_step_time=0.15, anti_windup=True, vmax=None,
-                   delay_samples=2):
-    """Cascade: speed PI -> iq reference -> current PI -> voltage. Speed loop runs at fsw/10."""
+                   delay_samples=2, two_axis=False, d_control="none"):
+    """Cascade: speed PI -> iq reference -> current PI -> voltage. Speed loop runs at fsw/10.
+
+    ``two_axis`` adds the d axis and the cross-coupling terms to the plant:
+
+        L did/dt = vd - R id + we L iq
+        L diq/dt = vq - R iq - we L id - ke wm
+
+    ``d_control="pi"`` puts the same PI gains on the d axis holding id at zero and adds the usual
+    feedforward (vd = -we L iq, vq = +we L id); ``"none"`` leaves vd at zero, which is what a
+    single-axis design does when it is run on a real machine. With ``two_axis`` the current limit is
+    applied to the vector magnitude sqrt(id^2 + iq^2) rather than to iq alone, because that is the
+    current the drive and the winding see.
+
+    The default stays single-axis so every result committed before this existed is unchanged.
+    """
     Ts = 1.0 / fsw
     dt = Ts / substeps
     ci = loops.current_pi(motor, current_bandwidth_hz)
     si = loops.speed_pi(motor, speed_bandwidth_hz)
     vmax = motor["vmax"] if vmax is None else vmax
+    if d_control not in ("none", "pi"):
+        raise ValueError("d_control must be 'none' or 'pi', got %r" % (d_control,))
+    L, R, ke, kt = motor["L"], motor["R"], motor["ke"], motor["kt"]
+    p = motor["pole_pairs"]
     wm = 0.0
     i = 0.0
+    i_d = 0.0
     i_integ = 0.0
+    d_integ = 0.0
     w_integ = 0.0
     t = 0.0
     load = 0.0
     trace = []
     vq = [0.0] * max(0, int(delay_samples))
+    vd_q = [0.0] * max(0, int(delay_samples))
     slow = 10
     for k in range(int(round(t_end / Ts))):
+        we = p * wm
         if k % slow == 0:
             err_w = w_ref - wm
             w_integ += si["Ki"] * (Ts * slow) * err_w
             iq_ref = si["Kp"] * err_w + w_integ
-            if iq_ref > i_max:
-                iq_ref = i_max
+            i_lim = i_max
+            if two_axis:
+                # the d axis is drawing current whether anyone asked it to or not, and the drive
+                # limits the vector, not the q component
+                i_lim = math.sqrt(max(i_max * i_max - i_d * i_d, 0.0))
+            if iq_ref > i_lim:
+                iq_ref = i_lim
                 if err_w > 0:
                     w_integ -= si["Ki"] * (Ts * slow) * err_w
-            elif iq_ref < -i_max:
-                iq_ref = -i_max
+            elif iq_ref < -i_lim:
+                iq_ref = -i_lim
                 if err_w < 0:
                     w_integ -= si["Ki"] * (Ts * slow) * err_w
         if t >= load_step_time:
             load = load_torque_step
         err_i = iq_ref - i
         v_cmd, i_integ = _pi_step(err_i, i_integ, ci["Kp"], ci["Ki"], Ts, vmax, anti_windup)
+        if two_axis:
+            if d_control == "pi":
+                vd_cmd, d_integ = _pi_step(-i_d, d_integ, ci["Kp"], ci["Ki"], Ts, vmax,
+                                           anti_windup)
+                vd_cmd -= we * L * iq_ref          # feedforward, the term a decoupled design adds
+                v_cmd += we * L * i_d
+            else:
+                vd_cmd = 0.0
+            if vd_q:
+                vd_q.append(vd_cmd)
+                vd = vd_q.pop(0)
+            else:
+                vd = vd_cmd
         if vq:
             vq.append(v_cmd)
             v = vq.pop(0)
         else:
             v = v_cmd
         for _ in range(substeps):
-            i += (v - motor["R"] * i - motor["ke"] * wm) / motor["L"] * dt
-            wm += (motor["kt"] * i - motor["B"] * wm - load) / motor["J"] * dt
+            if two_axis:
+                d_i_d = (vd - R * i_d + we * L * i) / L
+                d_i = (v - R * i - we * L * i_d - ke * wm) / L
+                i_d += d_i_d * dt
+            else:
+                d_i = (v - R * i - ke * wm) / L
+            i += d_i * dt
+            wm += (kt * i - motor["B"] * wm - load) / motor["J"] * dt
             t += dt
-        trace.append({"t": round(t, 7), "w": wm, "i": i, "v": v, "load": load})
+        row = {"t": round(t, 7), "w": wm, "i": i, "v": v, "load": load}
+        if two_axis:
+            row["id"] = i_d
+            row["vd"] = vd
+        trace.append(row)
     return {"current_bandwidth_hz": current_bandwidth_hz,
             "speed_bandwidth_hz": speed_bandwidth_hz,
             "w_ref": w_ref, "i_max": i_max, "load_torque_step": load_torque_step,
+            "two_axis": bool(two_axis), "d_control": d_control if two_axis else None,
             "trace": trace}
