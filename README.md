@@ -102,6 +102,33 @@ report` writes the three traces and the sweep to `results/windup.json`.
 
 The speed loop sits ten times slower than the current loop. It reaches 100 rad/s, then a 0.02 N m load step costs 6.4% of speed and is recovered. The current command shows the 10 A limit during the launch, and the small extra current the load needs afterwards.
 
+### What the ten-to-one rule is worth
+
+The rule is worth a number rather than a convention, so `python3 -m focsim cascade` sweeps it on the
+2207 at a 1 kHz current loop. The margin comes from the linear model, where the inner loop is a
+first-order lag; the step and the load dip come from the same cascade simulation as above.
+
+| current : speed | speed loop | phase margin | step overshoot | load dip | peak current |
+| --- | --- | --- | --- | --- | --- |
+| 1 : 1 | 1000 Hz | 23.5 deg | 4.1% | 2.5% | 13.1 A |
+| 2 : 1 | 500 Hz | 49.1 deg | 3.4% | 2.4% | 13.1 A |
+| 3 : 1 | 333 Hz | 60.9 deg | 1.8% | 2.5% | 13.1 A |
+| 5 : 1 | 200 Hz | 71.8 deg | 0.4% | 3.3% | 13.1 A |
+| 10 : 1 | 100 Hz | 80.7 deg | 0.0% | 6.4% | 13.1 A |
+| 20 : 1 | 50 Hz | 85.3 deg | 0.0% | 12.7% | 13.1 A |
+
+Two things in that table are worth reading twice. The margin falls steadily as the loops approach
+each other, 81 degrees at the design rule and 24 at parity, which is the interaction the rule exists
+to avoid. The time domain barely shows it: the step overshoot *improves* as the speed loop gets
+faster, and the load dip improves too, because a faster outer loop rejects a disturbance sooner. On
+this plant the penalty for a close ratio is margin you are spending, not behaviour you can see, and
+the visible cost of the ten-to-one rule is load rejection: 12.7% of speed lost at 20:1 against 2.4%
+at 2:1.
+
+The last column is a separate finding. The current limit is applied to the reference, so every ratio
+peaks at 13.1 A against a 10 A reference: the loop overshoots the limit it was given, and a drive
+that needs the limit respected has to clamp the current itself, not the command.
+
 ## Design table
 
 | motor | R (mOhm) | L (uH) | ke | Vdc | bw | Kp | Ki | PM ideal | PM with delay | rise | overshoot | max bw under 10% |
@@ -361,6 +388,9 @@ python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
 # 8. what current-sense noise costs, and what the filter that hides it costs
 python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
 
+# 9b. what the speed/current bandwidth ratio costs
+python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
+
 # 9. identify R and L from a recorded voltage step, then design from the fit
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 
@@ -395,7 +425,12 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   saturation, temperature and a d axis are all absent from the recording.
 - **The fit trusts the commanded voltage.** It divides by the voltage the drive thinks it applied. A
   bus 5% above that reads as 4.8% low resistance, with no other symptom to give it away.
-- **The speed loop assumes the inner loop is ideal.** That assumption is reasonable at a 10:1 separation and wrong at 3:1.
+- **The speed loop treats the inner loop as a first-order lag.** That is a fair model at the 10:1
+  design rule and a poor one at 1:1, where the margin drops to 24 degrees; the cascade section
+  reports both the margin and what the simulation does, and they do not agree about how much it
+  matters on this plant.
+- **The current limit clamps the reference, not the current.** Every ratio in the cascade sweep peaks
+  at 13.1 A against a 10 A limit, because the current loop overshoots the command it is given.
 
 ## Licence
 
@@ -409,12 +444,13 @@ No third-party data is used or redistributed: the parameter sets are written in 
 focsim/motor.py         example motor parameter sets and the unit convention
 focsim/loops.py         PI design, loop transfer functions, margins, bandwidth
 focsim/sim.py           discrete-time current loop and speed loop simulation
+focsim/cascade.py       what the speed/current bandwidth ratio costs, in margin and in time
 focsim/coupling.py         both axes with the cross terms, to measure what the single axis misses
 focsim/metrics.py       rise time, overshoot, settling, load dip
 focsim/sensing.py       current-sense noise and what the feedback filter costs
 focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations
 focsim/autotune.py      R and L from a recorded voltage step, and the design that comes out of it
-focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening, autotune
+focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening, autotune, cascade
 tests/test_focsim.py    runs without pytest
 tools/make_figures.py   rebuilds every README figure from results/
 tools/build_demo.py     builds demo/index.html from engine.js and the presets

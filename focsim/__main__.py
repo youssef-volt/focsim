@@ -10,7 +10,7 @@ import argparse
 import json
 import os
 
-from . import autotune, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim
+from . import autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -322,6 +322,11 @@ def cmd_report(args):
     with open(os.path.join(out, "speed_step.json"), "w") as fh:
         json.dump(speed, fh, indent=1)
 
+    # the cascade ratio: what the 10:1 design rule is worth, in margin and in the time domain
+    cas = cascade.report(motor_mod.get("2207-drone"), "2207-drone", current_bandwidth_hz=1000.0)
+    with open(os.path.join(out, "cascade.json"), "w") as fh:
+        json.dump(cas, fh, indent=1)
+
     # identification from a recorded step: what a fit costs the design it produces
     tune = autotune.report(motor_mod.EXAMPLES, bandwidth_hz=800.0,
                            noise_levels=(0.0, 0.02, autotune.NOISE_A, 0.1), seeds=10)
@@ -374,6 +379,31 @@ def cmd_fieldweakening(args):
     print("Steady state only: the dq voltage equations, not a simulation. The gain is small here "
           "because these motors have little inductance for their back-EMF constant; the id current "
           "is the part that costs, since it comes out of the same current circle as iq.")
+    return rep
+
+
+def cmd_cascade(args):
+    """What the speed/current bandwidth ratio costs, in margin and in the time domain."""
+    mo = motor_mod.get(args.motor)
+    rep = cascade.report(mo, args.motor, current_bandwidth_hz=args.current_bandwidth,
+                         ratios=tuple(args.ratios))
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print(cascade.to_markdown(rep))
+    rows = rep["rows"]
+    fast = [r for r in rows if r["ratio"] <= 2.0]
+    slow = [r for r in rows if r["ratio"] >= 10.0]
+    print("")
+    print("Closer to the inner loop costs phase margin and buys load rejection: the margin falls from "
+          "%.0f deg at 10:1 to %.0f deg at 2:1, and the dip from the same load step falls from %.1f%% "
+          "to %.1f%%." % (
+              max(r["phase_margin_deg"] for r in slow if r["phase_margin_deg"] is not None),
+              min(r["phase_margin_deg"] for r in fast if r["phase_margin_deg"] is not None),
+              max(r["load_dip_pct"] for r in slow if r["load_dip_pct"] is not None),
+              min(r["load_dip_pct"] for r in fast if r["load_dip_pct"] is not None)))
+    print("The current limit is on the reference, not on the current: every ratio peaks at %.1f A "
+          "against a %.0f A reference limit." % (rows[0]["peak_current_a"], args.imax))
     return rep
 
 
@@ -449,6 +479,14 @@ def main():
     se.add_argument("--t-end", type=float, default=0.006)
     se.add_argument("--json", action="store_true")
     se.set_defaults(func=cmd_sensing)
+
+    ca = sub.add_parser("cascade", help="what the speed/current bandwidth ratio costs")
+    ca.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
+    ca.add_argument("--current-bandwidth", type=float, default=1000.0)
+    ca.add_argument("--ratios", type=float, nargs="+", default=list(cascade.RATIOS))
+    ca.add_argument("--imax", type=float, default=10.0, help="reference current limit, A")
+    ca.add_argument("--json", action="store_true")
+    ca.set_defaults(func=cmd_cascade)
 
     at = sub.add_parser("autotune", help="identify R and L from a recorded current step")
     at.add_argument("--motors", nargs="+", default=sorted(motor_mod.EXAMPLES),

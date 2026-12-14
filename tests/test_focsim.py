@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import autotune, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim
+from focsim import autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim
 
 fails = []
 
@@ -278,6 +278,26 @@ check("very short tracking looks like conditional integration", overs[0] < 0.5,
 # 29. the trace carries the integrator, so the figure can show what it does
 check("the current trace records the integrator",
       all("u" in p for p in run["trace"]) and len(run["trace"]) > 10)
+
+# 30. the cascade ratio: margin falls as the loops approach each other, and it falls monotonically
+rep = cascade.report(motor_mod.get("2207-drone"), "2207-drone", current_bandwidth_hz=1000.0,
+                     ratios=(1.0, 2.0, 3.0, 5.0, 10.0, 20.0))
+pms = [r["phase_margin_deg"] for r in rep["rows"]]
+check("a closer cascade ratio costs phase margin", pms[0] < pms[1] < pms[2] < pms[3] < pms[4] < pms[5],
+      ["%.1f" % p for p in pms])
+check("the 10:1 design rule keeps a healthy margin", pms[4] > 70.0, "%.1f deg" % pms[4])
+check("parity between the loops is marginal, not unstable", 15.0 < pms[0] < 40.0, "%.1f deg" % pms[0])
+
+# 31. the time domain disagrees with the margin about how much the ratio matters: a faster outer loop
+# rejects the load step better, even as its margin falls
+dips = [r["load_dip_pct"] for r in rep["rows"]]
+check("a slower speed loop loses more speed to the same load step", dips[-1] > dips[3] > dips[0],
+      ["%.1f%%" % d for d in dips])
+
+# 32. the current limit clamps the reference, so the current overshoots it at every ratio
+peaks = [r["peak_current_a"] for r in rep["rows"]]
+check("the peak current is above the reference limit at every ratio", min(peaks) > 10.0,
+      "min %.2f A" % min(peaks))
 
 print()
 if fails:

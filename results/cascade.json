@@ -1,0 +1,79 @@
+{
+ "motor": "2207-drone",
+ "current_bandwidth_hz": 1000.0,
+ "delay_s": 0.0001,
+ "rows": [
+  {
+   "ratio": 1.0,
+   "speed_bandwidth_hz": 1000.0,
+   "phase_margin_deg": 23.525826954647812,
+   "gain_margin_db": 4.797087247102651,
+   "crossover_hz": 786.1511069454622,
+   "overshoot_pct": 4.12529459260675,
+   "settling_s": 0.1518,
+   "load_dip_pct": 2.508282029799779,
+   "recovery_s": 4.999999999999449e-05,
+   "peak_current_a": 13.126714282832866
+  },
+  {
+   "ratio": 2.0,
+   "speed_bandwidth_hz": 500.0,
+   "phase_margin_deg": 49.14694744026451,
+   "gain_margin_db": 10.817687160382276,
+   "crossover_hz": 455.08977229267964,
+   "overshoot_pct": 3.39334798132819,
+   "settling_s": 0.1509,
+   "load_dip_pct": 2.3968209073910374,
+   "recovery_s": 4.999999999999449e-05,
+   "peak_current_a": 13.126714282832866
+  },
+  {
+   "ratio": 3.0,
+   "speed_bandwidth_hz": 333.3333333333333,
+   "phase_margin_deg": 60.93884283123752,
+   "gain_margin_db": 14.339512341495901,
+   "crossover_hz": 317.68723126872686,
+   "overshoot_pct": 1.7758341172816332,
+   "settling_s": 0.1516,
+   "load_dip_pct": 2.5021830769206193,
+   "recovery_s": 4.999999999999449e-05,
+   "peak_current_a": 13.126714282832866
+  },
+  {
+   "ratio": 5.0,
+   "speed_bandwidth_hz": 200.0,
+   "phase_margin_deg": 71.83123290438989,
+   "gain_margin_db": 18.776487333823027,
+   "crossover_hz": 196.25614691638867,
+   "overshoot_pct": 0.4237086280249827,
+   "settling_s": 0.3,
+   "load_dip_pct": 3.3383034619451237,
+   "recovery_s": 4.999999999999449e-05,
+   "peak_current_a": 13.126714282832866
+  },
+  {
+   "ratio": 10.0,
+   "speed_bandwidth_hz": 100.0,
+   "phase_margin_deg": 80.73497441902987,
+   "gain_margin_db": 24.797087247102652,
+   "crossover_hz": 99.50854804312642,
+   "overshoot_pct": 0.0,
+   "settling_s": 0.3,
+   "load_dip_pct": 6.355520823144717,
+   "recovery_s": 4.999999999999449e-05,
+   "peak_current_a": 13.126714282832866
+  },
+  {
+   "ratio": 20.0,
+   "speed_bandwidth_hz": 50.0,
+   "phase_margin_deg": 85.34338734119002,
+   "gain_margin_db": 30.817687160382278,
+   "crossover_hz": 49.937771613102406,
+   "overshoot_pct": 0.0,
+   "settling_s": 0.3,
+   "load_dip_pct": 12.683843442813453,
+   "recovery_s": 4.999999999999449e-05,
+   "peak_current_a": 13.126714282832866
+  }
+ ]
+}
