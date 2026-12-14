@@ -441,6 +441,19 @@ for line in rows_md:
 check("the README design table matches the code", not mismatches,
       "%d numbers checked, %s" % (checked, mismatches[:6]))
 
+# 40. a stale speed measurement costs overshoot, and the cost grows with the loop's bandwidth
+delay = cascade.speed_delay_sweep(m, bandwidths=(40.0, 320.0), delay_ms=2.0)
+costs = [r["cost_pct"] for r in delay["rows"]]
+check("a stale speed measurement costs overshoot", costs[-1] > 3.0, "%.1f points" % costs[-1])
+check("the cost grows with the speed bandwidth", costs[-1] > costs[0],
+      ["%.1f" % c for c in costs])
+clean = cascade.speed_delay_sweep(m, bandwidths=(80.0,), delay_ms=0.0)
+check("no delay reproduces the clean run", abs(clean["rows"][0]["cost_pct"]) < 1e-9,
+      "%.3f" % clean["rows"][0]["cost_pct"])
+check("the delay sweep renders a table",
+      "stale" in cascade.speed_delay_markdown(delay)
+      and "speed-loop periods" in cascade.speed_delay_markdown(delay))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

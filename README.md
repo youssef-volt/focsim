@@ -353,6 +353,33 @@ The noise level is **assumed**, not measured: 0.30 A rms, roughly 3% of a 10 A r
 part of the split: noise sets the ripple, the filter corner sets the margin, and they are the same
 knob.
 
+### The same question for the speed loop
+
+The current loop models two control periods of transport delay. The speed loop modelled none, which
+is the same omission one level up: an encoder or an observer hands the outer loop a number from
+several loop periods ago, and the loop cannot tell. `cascade --delay-sweep` measures what that costs,
+against the outer loop's own bandwidth.
+
+```bash
+python3 -m focsim cascade --delay-sweep --delay-ms 2.0
+```
+
+```
+| speed bandwidth | overshoot, clean | overshoot, 2.0 ms stale | cost |
+| --- | --- | --- | --- |
+| 40 Hz | -0.1% | 1.6% | +1.7 points |
+| 80 Hz | -0.0% | 5.2% | +5.3 points |
+| 160 Hz | -0.0% | 7.2% | +7.2 points |
+| 320 Hz | 0.5% | 8.2% | +7.7 points |
+```
+
+Two milliseconds is four speed-loop periods, and at the 40 Hz the ten-to-one rule asks for it is
+nearly free: 1.7 points of overshoot. Push the outer loop to 320 Hz, which the ratio table above
+shows costs margin on its own, and the same delay adds 7.7 points on top. A fixed delay is a larger
+share of a shorter period, so the two costs compound rather than adding up independently. That is the
+argument for the ten-to-one rule stated in time rather than in degrees: at 40 Hz the loop has 25 ms
+between decisions and does not care about 2; at 320 Hz it has 3 ms and does.
+
 ## Field weakening above base speed
 
 The coupling section found the speed at which the bus runs out. Past that point the drive is
@@ -475,6 +502,7 @@ python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
 
 # 9b. what the speed/current bandwidth ratio costs
 python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
+python3 -m focsim cascade --delay-sweep --delay-ms 2.0   # what a stale speed measurement costs
 
 # 9. identify R and L from a recorded voltage step, then design from the fit
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json

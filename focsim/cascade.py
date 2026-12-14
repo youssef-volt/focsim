@@ -72,3 +72,64 @@ def to_markdown(rep):
         lines.append("| %.0f : 1 | %.0f Hz | %s | %s | %s | %.1f A |" % (
             r["ratio"], r["speed_bandwidth_hz"], pm, ov, dip, r["peak_current_a"]))
     return "\n".join(lines)
+
+
+#: speed-measurement delays to visit, in ms, at the cascade's own operating point
+SPEED_DELAYS_MS = (0.0, 0.5, 1.0, 2.0, 4.0)
+
+
+def speed_delay_sweep(motor, bandwidths=(40.0, 80.0, 160.0, 320.0), delay_ms=2.0,
+                      current_bandwidth_hz=1000.0, w_ref=300.0, i_max=10.0,
+                      load_torque_step=0.020, t_end=0.30):
+    """What a stale speed measurement costs, against the speed loop's own bandwidth.
+
+    The current loop already models a transport delay; the speed loop did not. An encoder or an
+    observer hands the outer loop a number from one or more loop periods ago, and the loop cannot
+    tell. The cost is phase margin, so it should grow with the loop's bandwidth - this measures it
+    rather than asserting it.
+    """
+    fsw = FSW_HZ
+    speed_period_s = 10.0 / fsw
+    steps = int(round((delay_ms / 1000.0) / speed_period_s))
+    rows = []
+    for bw in bandwidths:
+        out = {}
+        for label, d in (("clean", 0), ("delayed", steps)):
+            r = sim.sim_speed_step(motor, current_bandwidth_hz, bw, w_ref=w_ref, i_max=i_max,
+                                   load_torque_step=load_torque_step, t_end=t_end, fsw=fsw,
+                                   speed_delay_steps=d)
+            trace = r["trace"]
+            peak = max(p["w"] for p in trace)
+            out[label] = {"overshoot_pct": 100.0 * (peak - w_ref) / w_ref,
+                          "final_w": trace[-1]["w"],
+                          "settle_s": next((p["t"] for p in trace if abs(p["w"] - w_ref) < 0.02 * w_ref
+                                            and all(abs(q["w"] - w_ref) < 0.02 * w_ref
+                                                    for q in trace if q["t"] >= p["t"])), None)}
+        rows.append({"speed_bandwidth_hz": bw,
+                     "delay_ms": delay_ms, "delay_steps": steps,
+                     "overshoot_clean_pct": out["clean"]["overshoot_pct"],
+                     "overshoot_delayed_pct": out["delayed"]["overshoot_pct"],
+                     "cost_pct": out["delayed"]["overshoot_pct"] - out["clean"]["overshoot_pct"],
+                     "final_clean_w": out["clean"]["final_w"],
+                     "final_delayed_w": out["delayed"]["final_w"]})
+    return {"motor": motor.get("label", motor.get("name")), "rows": rows,
+            "delay_ms": delay_ms, "delay_steps": steps,
+            "speed_period_ms": 1000.0 * speed_period_s}
+
+
+def speed_delay_markdown(rep):
+    lines = ["| speed bandwidth | overshoot, clean | overshoot, %.1f ms stale | cost |" % rep["delay_ms"],
+             "| --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f Hz | %.1f%% | %.1f%% | %+.1f points |" % (
+            r["speed_bandwidth_hz"], r["overshoot_clean_pct"], r["overshoot_delayed_pct"],
+            r["cost_pct"]))
+    lines.append("")
+    rows = rep["rows"]
+    lines.append("The delay is %d speed-loop periods, %.2f ms each. At %.0f Hz it costs %+.1f points "
+                 "of overshoot; at %.0f Hz it costs %+.1f. That is the same phase loss the current "
+                 "loop already models, one level up, and it grows with the bandwidth because a fixed "
+                 "delay is a larger share of a shorter period." % (
+                     rep["delay_steps"], rep["speed_period_ms"], rows[0]["speed_bandwidth_hz"],
+                     rows[0]["cost_pct"], rows[-1]["speed_bandwidth_hz"], rows[-1]["cost_pct"]))
+    return "\n".join(lines)

@@ -419,6 +419,14 @@ def cmd_fieldweakening(args):
 def cmd_cascade(args):
     """What the speed/current bandwidth ratio costs, in margin and in the time domain."""
     mo = motor_mod.get(args.motor)
+    if args.delay_sweep:
+        rep = cascade.speed_delay_sweep(mo, delay_ms=args.delay_ms,
+                                        current_bandwidth_hz=args.current_bandwidth)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+        else:
+            print(cascade.speed_delay_markdown(rep))
+        return rep
     rep = cascade.report(mo, args.motor, current_bandwidth_hz=args.current_bandwidth,
                          ratios=tuple(args.ratios))
     if args.json:
@@ -525,6 +533,10 @@ def main():
     ca.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
     ca.add_argument("--current-bandwidth", type=float, default=1000.0)
     ca.add_argument("--ratios", type=float, nargs="+", default=list(cascade.RATIOS))
+    ca.add_argument("--delay-sweep", action="store_true",
+                    help="sweep the speed-measurement delay against the speed bandwidth instead")
+    ca.add_argument("--delay-ms", type=float, default=2.0,
+                    help="speed-measurement delay for --delay-sweep, ms")
     ca.add_argument("--imax", type=float, default=10.0, help="reference current limit, A")
     ca.add_argument("--json", action="store_true")
     ca.set_defaults(func=cmd_cascade)

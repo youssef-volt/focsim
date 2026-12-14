@@ -121,7 +121,7 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
 def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
                    t_end=0.30, fsw=20000.0, substeps=40, i_max=10.0,
                    load_torque_step=0.0, load_step_time=0.15, anti_windup=True, vmax=None,
-                   delay_samples=2, two_axis=False, d_control="none"):
+                   delay_samples=2, two_axis=False, d_control="none", speed_delay_steps=0):
     """Cascade: speed PI -> iq reference -> current PI -> voltage. Speed loop runs at fsw/10.
 
     ``two_axis`` adds the d axis and the cross-coupling terms to the plant:
@@ -135,6 +135,11 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
     applied to the vector magnitude sqrt(id^2 + iq^2) rather than to iq alone, because that is the
     current the drive and the winding see.
 
+    ``speed_delay_steps`` delays the speed the outer loop sees, in whole speed-loop periods (the loop
+    runs every tenth control period). An encoder or an observer hands the speed loop a stale number,
+    and the loop cannot tell: it is the same phase loss the current loop already models with
+    ``delay_samples``, one level up. Zero is the model as it was.
+
     The default stays single-axis so every result committed before this existed is unchanged.
     """
     Ts = 1.0 / fsw
@@ -147,6 +152,8 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
     L, R, ke, kt = motor["L"], motor["R"], motor["ke"], motor["kt"]
     p = motor["pole_pairs"]
     wm = 0.0
+    w_hist = [0.0] * max(0, int(speed_delay_steps))
+    w_meas = 0.0
     i = 0.0
     i_d = 0.0
     i_integ = 0.0
@@ -161,7 +168,12 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
     for k in range(int(round(t_end / Ts))):
         we = p * wm
         if k % slow == 0:
-            err_w = w_ref - wm
+            if w_hist:
+                w_hist.append(wm)
+                w_meas = w_hist.pop(0)
+            else:
+                w_meas = wm
+            err_w = w_ref - w_meas
             w_integ += si["Ki"] * (Ts * slow) * err_w
             iq_ref = si["Kp"] * err_w + w_integ
             i_lim = i_max
@@ -218,4 +230,6 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
             "speed_bandwidth_hz": speed_bandwidth_hz,
             "w_ref": w_ref, "i_max": i_max, "load_torque_step": load_torque_step,
             "two_axis": bool(two_axis), "d_control": d_control if two_axis else None,
+            "speed_delay_steps": int(speed_delay_steps),
+            "speed_delay_s": float(speed_delay_steps) * Ts * slow,
             "trace": trace}
