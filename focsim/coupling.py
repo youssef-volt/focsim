@@ -186,7 +186,7 @@ def speed_markdown(rep):
     lines = ["%s, speed reference %.0f rad/s (%.0f Hz electrical), current limit %.1f A, "
              "load step %.3f N m:" % (rep["motor"], rep["w_ref"], rep["electrical_hz"],
                                       rep["i_max"], rep["load_torque_step"]), "",
-             "| how the cascade is run | settles at | error | iq | id | \\|i\\| | copper loss |",
+             "| how the cascade is run | settles at | error | iq | id | |i| | copper loss |",
              "| --- | --- | --- | --- | --- | --- | --- |"]
     for c in rep["cases"]:
         lines.append("| %s | %.1f rad/s | %.1f%% | %.2f A | %.2f A | %.2f A | %.2f W |" % (
