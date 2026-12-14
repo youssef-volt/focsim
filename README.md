@@ -92,6 +92,43 @@ A real digital loop breaks that. The voltage is computed in one control period a
 
 The speed loop closes around the current loop, which is treated as a first-order lag of its design bandwidth. Ten times slower keeps the two loops far enough apart that the inner loop is effectively instantaneous from the outer loop's point of view.
 
+## What the missing d axis costs
+
+The design is one axis, and the Limits section says so. That deserves a number rather than an
+adjective. `focsim/coupling.py` simulates both axes with the cross terms in
+(`L did/dt = vd - R id + we L iq` and its q-axis twin), while the controller is still the same
+q-axis PI with nothing holding the d axis. At steady state the d axis settles at `we L iq / R`, so
+it fills up with speed:
+
+```bash
+python3 -m focsim coupling --motor 5065-hub
+```
+
+```
+5065 hub motor (small vehicle), 1000 Hz loop, 5.0 A reference, back-EMF fed forward in both cases.
+The bus runs out at 212 Hz electrical, so the sweep stops there: above it the inverter saturates
+and the numbers stop meaning anything.
+
+| electrical frequency | d-axis current, no decoupling | analytic we*L*iq/R | q-axis shortfall | d-axis current, decoupled | bus |
+| --- | --- | --- | --- | --- | --- |
+| 0 Hz | 0.00 A | 0.00 A | 0.00 A | 0.00 A | ok |
+| 53 Hz | 4.00 A | 4.00 A | 0.00 A | -0.00 A | ok |
+| 106 Hz | 7.99 A | 8.00 A | 0.00 A | -0.00 A | ok |
+| 159 Hz | 11.97 A | 12.00 A | 0.01 A | -0.00 A | ok |
+| 212 Hz | 5.96 A | 16.00 A | 3.14 A | -0.00 A | limited |
+```
+
+Two things are worth reading off that table. The simulation lands on the analytic `we L iq / R`
+within 0.3% everywhere the drive is not saturated, which is the check that the coupled model is the
+model it claims to be. And at 159 Hz electrical, the fastest this bus can hold 5 A against back-EMF,
+the d axis is carrying 12 A that produces no torque: the current limit is spent on the wrong axis,
+and the reference was 5 A. The usual feedforward `vd = -we L iq` with a d-axis PI holds it at zero
+across the whole reachable range.
+
+The last row is the honest edge. At the bus ceiling the inverter saturates, the sweep stops being
+meaningful, and the table prints `limited` instead of a confident number. Above that speed the
+single-axis design is not merely optimistic, it does not apply.
+
 ## Your own motor
 
 The three example motors exist so the tool can be run and checked. For a motor you have
@@ -144,10 +181,13 @@ python3 tools/build_demo.py
 python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
     --inertia 5e-6 --vdc 16.8
 
-# 6. tests, no pytest needed
+# 6. measure what the missing d axis would cost at the speeds the bus allows
+python3 -m focsim coupling --motor 5065-hub
+
+# 7. tests, no pytest needed
 python3 tests/test_focsim.py
 
-# 7. prove the page and the package agree
+# 8. prove the page and the package agree
 python3 tools/parity_check.py
 ```
 
@@ -177,6 +217,7 @@ No third-party data is used or redistributed: the parameter sets are written in 
 focsim/motor.py         example motor parameter sets and the unit convention
 focsim/loops.py         PI design, loop transfer functions, margins, bandwidth
 focsim/sim.py           discrete-time current loop and speed loop simulation
+focsim/coupling.py         both axes with the cross terms, to measure what the single axis misses
 focsim/metrics.py       rise time, overshoot, settling, load dip
 focsim/__main__.py      CLI: design, report
 tests/test_focsim.py    runs without pytest

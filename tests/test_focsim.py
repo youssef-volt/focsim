@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import loops, metrics, motor as motor_mod, sim
+from focsim import coupling, loops, metrics, motor as motor_mod, sim
 
 fails = []
 
@@ -111,6 +111,31 @@ low_bus = dict(custom, vdc_v=8.5, vmax=8.5 / 3 ** 0.5)
 check("a smaller bus cannot buy a higher bandwidth",
       (max_bandwidth_with_overshoot(low_bus)["bandwidth_hz"] or 0.0)
       <= (max_bandwidth_with_overshoot(custom)["bandwidth_hz"] or 0.0))
+
+# 11. the coupled simulation settles where the plant equations say it should
+hub = motor_mod.get("5065-hub")
+ceiling = coupling.max_electrical_hz(hub, 5.0)
+for frac in (0.25, 0.5, 0.75):
+    f = ceiling * frac
+    r = coupling.simulate(hub, 1000.0, iq_ref=5.0, we_hz=f, t_end=0.025)
+    # against the current the loop actually reached, not the reference: near the bus
+    # ceiling the q axis falls a little short and the d-axis steady state follows it down
+    want = coupling.steady_state_d_current(hub, r["iq_final"], 2 * math.pi * f)
+    check("d-axis current follows we*L*iq/R at %.0f Hz" % f,
+          abs(r["id_final"] - want) <= 0.02 * abs(want) + 0.02,
+          "%.2f vs %.2f" % (r["id_final"], want))
+
+# 12. decoupling actually holds the d axis
+r = coupling.simulate(hub, 1000.0, iq_ref=5.0, we_hz=ceiling * 0.5, t_end=0.025, decoupled=True)
+check("decoupling holds id near zero", abs(r["id_final"]) < 0.1, r["id_final"])
+
+# 13. with no speed there is no coupling at all
+r = coupling.simulate(hub, 1000.0, iq_ref=5.0, we_hz=0.0, t_end=0.025)
+check("no speed, no d-axis current", abs(r["id_final"]) < 1e-9, r["id_final"])
+
+# 14. the bus ceiling falls as the current reference rises
+check("a bigger current reference lowers the ceiling",
+      coupling.max_electrical_hz(hub, 10.0) < coupling.max_electrical_hz(hub, 2.0))
 
 print()
 if fails:

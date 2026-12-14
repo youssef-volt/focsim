@@ -9,7 +9,7 @@ import argparse
 import json
 import os
 
-from . import loops, metrics, motor as motor_mod, sim
+from . import coupling, loops, metrics, motor as motor_mod, sim
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -208,6 +208,13 @@ def cmd_tune(args):
     return out
 
 
+def cmd_coupling(args):
+    """What the missing d axis would do at the speeds this motor's bus can actually reach."""
+    m = motor_mod.get(args.motor)
+    print(coupling.report(m, bandwidth_hz=args.bandwidth, iq_ref=args.current))
+    return None
+
+
 def cmd_design(args):
     rows = [design_one(n) for n in motor_mod.EXAMPLES]
     print("%-13s %7s %8s %8s %8s %8s %7s %8s %9s" %
@@ -333,6 +340,12 @@ def main():
     r = sub.add_parser("report", help="write the result files")
     r.add_argument("--out", default="results")
     r.set_defaults(func=cmd_report)
+
+    c = sub.add_parser("coupling", help="measure what the missing d axis would do")
+    c.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
+    c.add_argument("--bandwidth", type=float, default=1000.0)
+    c.add_argument("--current", type=float, default=5.0)
+    c.set_defaults(func=cmd_coupling)
 
     t = sub.add_parser("tune", help="design the current loop for a motor you describe")
     t.add_argument("--resistance-mohm", type=float, required=True, help="phase resistance, mOhm")
