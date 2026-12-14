@@ -159,6 +159,8 @@ that needs the limit respected has to clamp the current itself, not the command.
 | 5065 hub motor | 50 | 120 | 0.0200 | 48 | 800 Hz | 0.6032 | 251.3 | 90.0 deg | 61.2 deg | 150 us | 14.8% | 700 Hz |
 | small servo motor | 800 | 250 | 0.0120 | 12 | 500 Hz | 0.7854 | 2513.3 | 90.0 deg | 72.0 deg | 350 us | 0.0% | 1650 Hz (voltage limited) |
 
+That table is a claim about 36 numbers, so a test reads it back out of this file and recomputes every one of them from the code, at the precision printed here. A hand-edited number fails the suite instead of ageing quietly.
+
 The servo row carries a warning on purpose. Its 1650 Hz figure is not a better loop: at that bandwidth the step spends the whole transient against the voltage limit, and a pinned voltage hides overshoot. The tool records that (`voltage_limited` in `results/design.json`) instead of letting the number look like a win.
 
 Full table with speed-loop numbers: `results/design.md`.
@@ -478,7 +480,7 @@ python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py
+python3 tests/test_focsim.py      # 80 checks, one of which reads the design table above
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

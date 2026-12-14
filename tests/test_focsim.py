@@ -391,6 +391,56 @@ check("the drift still costs copper loss where it costs no speed",
 check("the limit sweep renders a table", "copper loss" in coupling.limit_sweep_markdown(sweep)
       and "%.1f A" % safe in coupling.limit_sweep_markdown(sweep))
 
+# 39. the design table in the README is a claim about 36 numbers, so it is checked against the code
+from focsim.__main__ import design_one
+readme_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md")
+readme = open(readme_path).read()
+table = readme[readme.index("## Design table"):readme.index("The servo row carries a warning")]
+rows_md = [l for l in table.splitlines() if l.startswith("|")][2:]
+mismatches = []
+checked = 0
+for line in rows_md:
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    name = cells[0]
+    match = next((k for k in motor_mod.EXAMPLES if motor_mod.EXAMPLES[k]["label"].startswith(name)),
+                 None)
+    if match is None:
+        mismatches.append("%s: no motor with that label" % name)
+        continue
+    d = design_one(match)
+    mo, ci = d["motor"], d["current_loop"]
+    want = [
+        ("R mOhm", cells[1], mo["R_ohm"] * 1000.0),
+        ("L uH", cells[2], mo["L_uh"]),
+        ("ke", cells[3], mo["ke"]),
+        ("Vdc", cells[4], float(mo["vdc_v"])),
+        ("bw", cells[5].replace(" Hz", ""), ci["design_bandwidth_hz"]),
+        ("Kp", cells[6], ci["Kp_v_per_a"]),
+        ("Ki", cells[7], ci["Ki_v_per_a_s"]),
+        ("PM ideal", cells[8].replace(" deg", ""), ci["phase_margin_ideal_deg"]),
+        ("PM with delay", cells[9].replace(" deg", ""), ci["phase_margin_deg"]),
+        ("rise", cells[10].replace(" us", ""), ci["rise_s"] * 1e6),
+        ("overshoot", cells[11].replace("%", ""), ci["overshoot_pct"]),
+        ("max bw", cells[12].split(" ")[0],
+         ci["max_bandwidth_10pct_overshoot"]["bandwidth_hz"]),
+    ]
+    for label, printed, actual in want:
+        checked += 1
+        try:
+            pv = float(printed)
+        except ValueError:
+            mismatches.append("%s %s: %r is not a number" % (name, label, printed))
+            continue
+        # the README rounds, so compare at the precision it prints: half a unit in the last place
+        decimals = len(printed.split(".")[1]) if "." in printed else 0
+        tol = 0.505 * 10.0 ** (-decimals)
+        if abs(pv - float(actual)) > tol:
+            mismatches.append("%s %s: README %s, code %.4f" % (name, label, printed, actual))
+    if ("voltage limited" in cells[12]) != bool(ci["max_bandwidth_10pct_overshoot"]["voltage_limited"]):
+        mismatches.append("%s max bw: the voltage-limited note disagrees with the code" % name)
+check("the README design table matches the code", not mismatches,
+      "%d numbers checked, %s" % (checked, mismatches[:6]))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))
