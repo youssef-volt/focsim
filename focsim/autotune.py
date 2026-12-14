@@ -63,11 +63,16 @@ def _tau_span(motor):
 
 
 def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
-                delay_samples=2, noise_a=0.0, quant_a=0.0, seed=0):
-    """A voltage step at standstill, sampled at the control rate: the recording a drive would hand you.
+                delay_samples=2, noise_a=0.0, quant_a=0.0, seed=0, we_rad_s=0.0):
+    """A voltage step, sampled at the control rate: the recording a drive would hand you.
 
     The plant is the same winding model the rest of the package uses, integrated at ``fsw*substeps``.
     ``noise_a`` is Gaussian on the measurement only, ``quant_a`` rounds it to the converter's steps.
+
+    ``we_rad_s`` is the electrical frequency the machine is already running at. At zero - the default,
+    and what every result committed before this used - the coupling term is zero and the q axis is
+    the whole plant. Off zero the d axis drifts to we*L*iq/R while the step runs, and the q response
+    is no longer the first-order curve the fit assumes.
     """
     rng = random.Random(seed)
     motor = normalise(motor)
@@ -80,6 +85,7 @@ def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
     dt = ts / substeps
     vq = [0.0] * max(0, int(delay_samples))
     i = 0.0
+    i_d = 0.0
     t = 0.0
     rows = []
     for _ in range(int(round(t_end / ts))):
@@ -89,7 +95,12 @@ def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
         else:
             v = v_step_v
         for _ in range(substeps):
-            i += (v - motor["R"] * i) / motor["L"] * dt
+            if we_rad_s:
+                # vd = 0: nothing holds the d axis, so it fills up as the q current rises
+                i += (v - motor["R"] * i - we_rad_s * motor["L"] * i_d - motor["ke"] * we_rad_s) / motor["L"] * dt
+                i_d += (0.0 - motor["R"] * i_d + we_rad_s * motor["L"] * i) / motor["L"] * dt
+            else:
+                i += (v - motor["R"] * i) / motor["L"] * dt
             t += dt
         meas = i + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
         if quant_a:
@@ -97,7 +108,7 @@ def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
         rows.append({"t": t, "i": meas})
     return {"v_step_v": v_step_v, "fsw": fsw, "noise_a": noise_a, "quant_a": quant_a,
             "delay_samples": delay_samples, "t_end": t_end, "rows": rows,
-            "tau_true_s": tau}
+            "tau_true_s": tau, "we_rad_s": float(we_rad_s)}
 
 
 def _linear_fit(ts, ys, td, tau):

@@ -469,6 +469,30 @@ The loop is what the number is for. Designed from the fitted parameters and run 
 overshoot moves by at most 0.37 percentage points against the loop designed from the true ones,
 across all three motors and all four noise levels, and the rise time does not move at all.
 
+The standstill condition is load bearing, and it is worth seeing what happens without it.
+`record_step` takes `we_rad_s`, the electrical frequency the machine is already running at. Off zero
+the q axis is no longer the whole plant: `vd` is zero, so the d axis fills up to `we L iq / R` while
+the step runs, and the q response stops being a first-order curve. The fit does not come back with a
+biased R. It comes back with nothing.
+
+| electrical frequency | fit |
+| --- | --- |
+| 0 Hz | R to 0.00%, L to 0.33% |
+| 200 Hz | no fit |
+| 400 Hz | no fit |
+| 700 Hz | no fit |
+| 1400 Hz | no fit |
+
+The numbers behind that table are worth stating, because the failure is not subtle. On the drone motor
+the step is 0.6 V and the back-EMF at 200 Hz is 7.3 V, so the current never rises at all: it reverses
+and ends at -46 A. R taken from the final current there is -0.013 ohm. A fit that returned a number
+would look exactly like a good one, and nothing in its output would say it was measuring back-EMF and
+not resistance.
+
+Refusing is the right failure, and it does mean the method is available only at standstill. A drive
+that cannot hold the rotor still needs a different experiment: a step while spinning, fitted against
+the coupled model rather than the first-order one.
+
 ## Reproduce it
 
 ```bash
@@ -507,8 +531,14 @@ python3 -m focsim cascade --delay-sweep --delay-ms 2.0   # what a stale speed me
 # 9. identify R and L from a recorded voltage step, then design from the fit
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 
+#    the same step taken while the machine is already turning: no fit, rather than a wrong one
+python3 -c "
+from focsim import autotune, motor as m
+for hz in (0, 200, 700):
+    print(hz, autotune.fit_step(autotune.record_step(m.EXAMPLES['2207-drone'], we_rad_s=hz*6.283185)) is not None)"
+
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 80 checks, one of which reads the design table above
+python3 tests/test_focsim.py      # 87 checks, one of which reads the design table above
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

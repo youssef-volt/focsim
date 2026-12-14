@@ -454,6 +454,20 @@ check("the delay sweep renders a table",
       "stale" in cascade.speed_delay_markdown(delay)
       and "speed-loop periods" in cascade.speed_delay_markdown(delay))
 
+# 41. the standstill assumption is load bearing: off it the fit refuses rather than biasing R
+still = autotune.fit_step(autotune.record_step(m))
+check("at standstill the fit recovers R", still is not None
+      and abs(still["R_ohm"] - m["R_ohm"]) / m["R_ohm"] < 0.01,
+      "%.4f vs %.4f" % (still["R_ohm"], m["R_ohm"]) if still else "no fit")
+running = {we: autotune.fit_step(autotune.record_step(m, we_rad_s=we))
+           for we in (200.0, 700.0)}
+check("off standstill the fit returns nothing rather than a biased R",
+      all(v is None for v in running.values()),
+      {k: ("fit" if v else "none") for k, v in running.items()})
+check("the recording says which frequency it was made at",
+      autotune.record_step(m, we_rad_s=700.0)["we_rad_s"] == 700.0
+      and autotune.record_step(m)["we_rad_s"] == 0.0)
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))
