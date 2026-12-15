@@ -62,6 +62,38 @@ The left column is the loop gain of the 1 kHz design, solid with the delay and d
 
 One motor, one delay, swept over bandwidth. The margin falls almost linearly with bandwidth, because the delay contributes phase proportional to frequency: 65 degrees at 700 Hz, 54 at 1 kHz, 36 at 1.5 kHz, and none left at 2.5 kHz. The overshoot follows the margin down and then falls off a cliff: 8% at 700 Hz, 31% at 1 kHz, 281% at 2 kHz. For this motor and this delay, 700 Hz is the last design that stays under 10%.
 
+### What the control rate costs
+
+That 700 Hz is a 20 kHz loop's number. The delay is two *control periods*, not 100 us, so a cheaper drive closing the same design at 5 kHz waits four times as long and pays four times the phase. `python3 -m focsim design --rate-sweep` walks the pair on the 2207 at the same 10% overshoot limit:
+
+```bash
+python3 -m focsim design --rate-sweep
+```
+```
+| control rate | delay | highest bandwidth under 10% overshoot | phase margin there | bandwidth x delay |
+| --- | --- | --- | --- | --- |
+| 20.0 kHz | 100 us | 700 Hz | 64.8 deg | 0.070 |
+| 10.0 kHz | 200 us | 350 Hz | 64.8 deg | 0.070 |
+| 5.0 kHz | 400 us | 150 Hz | 68.4 deg | 0.060 |
+| 2.5 kHz | 800 us | 100 Hz | 61.2 deg | 0.080 |
+```
+
+Halving the control rate roughly halves the loop you can close: 700, 350, 150, 100 Hz. The margin at
+the ceiling barely moves, so the ceiling is where `bw x Td` reaches about 0.07 - a property of the
+delay rather than of the motor - and the design rule that falls out of it is `bw_max ~ 0.07 / Td`.
+
+Two caveats, both of them in the numbers. The sweep uses the design table's own 50 Hz bandwidth grid,
+so the top row is exactly the 700 Hz found above; on a 5 Hz grid the four rows read 720, 370, 190 and
+100 Hz, and the product drifts up from 0.072 to 0.080 because the zero-order hold adds half a control
+period of lag on top of the transport delay. The 5 kHz row is grid-limited: on that grid the next
+candidate is 200 Hz, which does fail, and the fine grid finds 190.
+
+Bandwidth is not the only thing the delay buys. The peak current a clamp cannot prevent is
+`vmax Td / L`, which is 21.6 A at 100 us of delay and 172 A at 800 us for this motor: on a 10 A drive
+the slow loop cannot hold a current limit at all, because the winding integrates the full rail for
+the whole delay before the controller sees the current. `sim.unavoidable_overshoot_a` is the function
+that returns it.
+
 <p align="center">
   <img src="results/windup.png" alt="left: the 20 A step into the voltage limit under three integrator strategies; right: the integrator state, which winds up to 3.6 A with no anti-windup, stays clamped under conditional integration, and tracks the applied voltage under back-calculation" width="880">
 </p>
@@ -531,6 +563,9 @@ python3 -m focsim design
 # 2. run the experiments and write results/*.json plus results/design.md
 python3 -m focsim report
 
+# 2b. what the control rate costs the loop, at four rates
+python3 -m focsim design --rate-sweep --json > results/rate_sweep.json
+
 # 3. rebuild every figure in this README from the committed result files
 python3 tools/make_figures.py
 
@@ -564,7 +599,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 93 checks, one of which reads the design table above
+python3 tests/test_focsim.py      # 100 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

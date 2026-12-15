@@ -22,27 +22,74 @@ DELAY_SAMPLES = 2.0          # control periods of transport delay, see loops.cur
 OVERSHOOT_TARGET_PCT = 10.0
 
 
-def max_bandwidth_with_overshoot(motor, limit_pct=OVERSHOOT_TARGET_PCT, top_hz=2500.0, step_hz=50.0):
+def max_bandwidth_with_overshoot(motor, limit_pct=OVERSHOOT_TARGET_PCT, top_hz=2500.0,
+                                 step_hz=50.0, fsw=FSW_HZ, delay_samples=DELAY_SAMPLES):
     """Highest simulated bandwidth whose step response stays under an overshoot limit.
 
     This is a simulated result, not an analytic one: it includes the sampling, the
     transport delay and the voltage limit exactly as the rest of the tool does.
+
+    ``fsw`` and ``delay_samples`` are what the control rate costs: the delay is counted in control
+    periods, so a slower loop also waits longer in seconds. ``rate_sweep`` walks that pair.
     """
     best = None
     bw = 50.0
     while bw <= top_hz:
-        run = sim.sim_current_step(motor, bw, i_ref=5.0, t_end=0.004, fsw=FSW_HZ,
-                                   delay_samples=int(DELAY_SAMPLES))
+        run = sim.sim_current_step(motor, bw, i_ref=5.0, t_end=0.004, fsw=fsw,
+                                   delay_samples=int(delay_samples))
         sm = metrics.step_metrics(run["trace"], "i", 5.0)
         if (sm.get("overshoot_pct") or 0.0) <= limit_pct:
             best = bw
         bw += step_hz
     if best is None:
         return {"bandwidth_hz": None, "voltage_limited": None}
-    run = sim.sim_current_step(motor, best, i_ref=5.0, t_end=0.004, fsw=FSW_HZ,
-                               delay_samples=int(DELAY_SAMPLES))
+    run = sim.sim_current_step(motor, best, i_ref=5.0, t_end=0.004, fsw=fsw,
+                               delay_samples=int(delay_samples))
     peak = max(abs(p["v"]) for p in run["trace"])
     return {"bandwidth_hz": best, "voltage_limited": peak >= motor["vmax"] - 1e-9}
+
+
+#: control rates the rate sweep walks, Hz - the 20 kHz design and three cheaper drives
+RATE_SWEEP_HZ = (20000.0, 10000.0, 5000.0, 2500.0)
+
+
+def rate_sweep(motor, rates_hz=RATE_SWEEP_HZ, limit_pct=OVERSHOOT_TARGET_PCT, top_hz=1500.0,
+               step_hz=50.0, delay_samples=DELAY_SAMPLES):
+    """What the control rate costs the current loop, at the same two periods of delay.
+
+    The delay is in control periods, so a slower loop waits longer in seconds and the phase it
+    costs grows with it. This walks the rate and reports the highest bandwidth that still holds
+    the overshoot limit, with the margin at that bandwidth and the delay-bandwidth product.
+    """
+    rows = []
+    for fsw in rates_hz:
+        delay_s = delay_samples / fsw
+        best = max_bandwidth_with_overshoot(motor, limit_pct=limit_pct, top_hz=top_hz,
+                                            step_hz=step_hz, fsw=fsw,
+                                            delay_samples=delay_samples)
+        bw = best["bandwidth_hz"]
+        row = {"fsw_hz": fsw, "delay_us": delay_s * 1e6, "bandwidth_hz": bw,
+               "voltage_limited": best["voltage_limited"],
+               "delay_bandwidth_product": None, "phase_margin_deg": None}
+        if bw:
+            pi = loops.current_pi(motor, bw)
+            tf = lambda w: loops.current_loop(motor, pi["Kp"], pi["Ki"], w, delay_s=delay_s)
+            row["phase_margin_deg"] = loops.margins(tf)["phase_margin_deg"]
+            row["delay_bandwidth_product"] = bw * delay_s
+        rows.append(row)
+    return {"motor": motor.get("label", motor.get("name")), "limit_pct": limit_pct,
+            "step_hz": step_hz, "delay_samples": delay_samples, "rows": rows}
+
+
+def rate_sweep_markdown(sweep):
+    lines = ["| control rate | delay | highest bandwidth under %.0f%% overshoot | phase margin there "
+             "| bandwidth x delay |" % sweep["limit_pct"],
+             "| --- | --- | --- | --- | --- |"]
+    for r in sweep["rows"]:
+        lines.append("| %.1f kHz | %.0f us | %.0f Hz | %.1f deg | %.3f |"
+                     % (r["fsw_hz"] / 1000.0, r["delay_us"], r["bandwidth_hz"],
+                        r["phase_margin_deg"], r["delay_bandwidth_product"]))
+    return "\n".join(lines)
 
 
 def design_one(name, current_bw=None):
@@ -234,6 +281,18 @@ def cmd_coupling(args):
 
 
 def cmd_design(args):
+    if getattr(args, "rate_sweep", False):
+        sweep = rate_sweep(motor_mod.get(args.rate_motor), rates_hz=tuple(args.rates),
+                           top_hz=args.rate_top, step_hz=args.rate_step_hz)
+        if args.json:
+            print(json.dumps(sweep, indent=2))
+        else:
+            print("Highest current-loop bandwidth under a %.0f%% overshoot limit at four control "
+                  "rates, %s, %.0f control periods of transport delay:" %
+                  (sweep["limit_pct"], sweep["motor"], sweep["delay_samples"]))
+            print()
+            print(rate_sweep_markdown(sweep))
+        return sweep
     rows = [design_one(n) for n in motor_mod.EXAMPLES]
     print("%-13s %7s %8s %8s %8s %8s %7s %8s %9s" %
           ("motor", "bw Hz", "Kp", "Ki", "PM ideal", "PM real", "over %", "max bw", "speed bw"))
@@ -527,6 +586,15 @@ def main():
     p = argparse.ArgumentParser(prog="focsim")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("design", help="print the loop design table")
+    d.add_argument("--rate-sweep", action="store_true",
+                   help="what the control rate costs: highest bandwidth under the overshoot limit")
+    d.add_argument("--rates", type=float, nargs="+", default=list(RATE_SWEEP_HZ),
+                   help="control rates to walk, Hz")
+    d.add_argument("--rate-motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
+    d.add_argument("--rate-top", type=float, default=1500.0)
+    d.add_argument("--rate-step-hz", type=float, default=50.0,
+                   help="bandwidth grid, Hz (the design table uses 50)")
+    d.add_argument("--json", action="store_true")
     d.set_defaults(func=cmd_design)
     r = sub.add_parser("report", help="write the result files")
     r.add_argument("--out", default="results")

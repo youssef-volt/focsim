@@ -1,0 +1,40 @@
+{
+  "motor": "2207 drone motor (drivetrain-scale)",
+  "limit_pct": 10.0,
+  "step_hz": 50.0,
+  "delay_samples": 2.0,
+  "rows": [
+    {
+      "fsw_hz": 20000.0,
+      "delay_us": 100.0,
+      "bandwidth_hz": 700.0,
+      "voltage_limited": false,
+      "delay_bandwidth_product": 0.07,
+      "phase_margin_deg": 64.79997582534887
+    },
+    {
+      "fsw_hz": 10000.0,
+      "delay_us": 200.0,
+      "bandwidth_hz": 350.0,
+      "voltage_limited": false,
+      "delay_bandwidth_product": 0.07,
+      "phase_margin_deg": 64.79998132198305
+    },
+    {
+      "fsw_hz": 5000.0,
+      "delay_us": 400.0,
+      "bandwidth_hz": 150.0,
+      "voltage_limited": false,
+      "delay_bandwidth_product": 0.060000000000000005,
+      "phase_margin_deg": 68.39997592679838
+    },
+    {
+      "fsw_hz": 2500.0,
+      "delay_us": 800.0,
+      "bandwidth_hz": 100.0,
+      "voltage_limited": false,
+      "delay_bandwidth_product": 0.08,
+      "phase_margin_deg": 61.19997578105024
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 """Tests that run without pytest: python3 tests/test_focsim.py"""
+import json
 import math
 import os
 import sys
@@ -501,6 +502,47 @@ check("where the first-order fit refuses, the coupled one still answers",
       autotune.fit_step(_rec200) is None
       and abs(autotune.fit_step_coupled(_rec200, _mo["ke"])["R_ohm"] - _mo["R_ohm"])
       / _mo["R_ohm"] < 0.01)
+
+# 41. what the control rate costs: the README table, the committed file and the code agree
+from focsim.__main__ import rate_sweep
+_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_sweep = rate_sweep(motor_mod.get("2207-drone"))
+_bw = [r["bandwidth_hz"] for r in _sweep["rows"]]
+check("halving the control rate halves the loop that can be closed",
+      _bw[1] <= 0.6 * _bw[0] and _bw[2] <= 0.6 * _bw[1] and _bw[3] <= 0.7 * _bw[2],
+      ["%.0f" % b for b in _bw])
+check("and the delay-bandwidth product stays near 0.07",
+      all(0.05 <= r["delay_bandwidth_product"] <= 0.09 for r in _sweep["rows"]),
+      ["%.3f" % r["delay_bandwidth_product"] for r in _sweep["rows"]])
+_committed = json.load(open(os.path.join(_root, "results", "rate_sweep.json")))
+check("the committed rate sweep is the one the code runs",
+      [(r["fsw_hz"], r["bandwidth_hz"]) for r in _committed["rows"]]
+      == [(r["fsw_hz"], r["bandwidth_hz"]) for r in _sweep["rows"]],
+      [r["bandwidth_hz"] for r in _committed["rows"]])
+_sec = readme[readme.index("### What the control rate costs"):readme.index("Bandwidth is not the only thing")]
+_rows = [l for l in _sec.splitlines() if l.startswith("|")][2:]
+check("the README rate table has one row per control rate", len(_rows) == len(_committed["rows"]),
+      len(_rows))
+_bad = []
+for line, row in zip(_rows, _committed["rows"]):
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    pairs = [("fsw kHz", cells[0].replace(" kHz", ""), row["fsw_hz"] / 1000.0),
+             ("delay us", cells[1].replace(" us", ""), row["delay_us"]),
+             ("bandwidth Hz", cells[2].replace(" Hz", ""), row["bandwidth_hz"]),
+             ("margin deg", cells[3].replace(" deg", ""), row["phase_margin_deg"]),
+             ("product", cells[4], row["delay_bandwidth_product"])]
+    for label, printed, actual in pairs:
+        dec = len(printed.split(".")[1]) if "." in printed else 0
+        if abs(float(printed) - float(actual)) > 0.505 * 10.0 ** (-dec):
+            _bad.append("%s %s: README %s, code %.4f" % (label, cells[0], printed, actual))
+check("the README rate table matches the committed sweep", not _bad, _bad[:4])
+_ov100 = sim.unavoidable_overshoot_a(motor_mod.get("2207-drone"), delay_samples=2, fsw=20000.0)
+_ov800 = sim.unavoidable_overshoot_a(motor_mod.get("2207-drone"), delay_samples=2, fsw=2500.0)
+check("the peak a clamp cannot prevent scales with the delay",
+      abs(_ov800 / _ov100 - 8.0) < 0.01 and 21.0 < _ov100 < 22.0,
+      "%.1f A at 100 us, %.0f A at 800 us" % (_ov100, _ov800))
+check("and the README quotes those two currents",
+      "21.6 A at 100 us" in readme and "172 A at 800 us" in readme)
 
 print()
 if fails:
