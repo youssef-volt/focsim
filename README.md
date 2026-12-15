@@ -478,17 +478,13 @@ biased R. It comes back with nothing.
 ```bash
 python3 -m focsim autotune --we-hz 0 200 700 --motors 2207-drone
 ```
+```
 motor         we (Hz)   first-order fit          coupled fit
 2207-drone          0   R 0.1200, L 44.8 uH      R 0.1200, L 45.0 uH
 2207-drone        200   no usable rise           R 0.1200, L 45.0 uH
 2207-drone        700   no usable rise           R 0.1200, L 45.0 uH
 
 A step taken while the machine is turning is not a standstill step: the d axis fills while the q current rises, so the first-order fit has nothing to fit and refuses. The coupled fit integrates both axes with the back-EMF term and recovers R and L anyway, from the same recording.
-```
-motor         we (Hz)    R (ohm)    L (uH)   fit
-2207-drone          0     0.1200      44.8   ok
-2207-drone        200          -         -   no usable rise
-2207-drone        700          -         -   no usable rise
 ```
 
 | electrical frequency | fit |
