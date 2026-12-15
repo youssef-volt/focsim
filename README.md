@@ -233,12 +233,11 @@ and the numbers stop meaning anything.
 
 | electrical frequency | d-axis current, no decoupling | analytic we*L*iq/R | q-axis shortfall | d-axis current, decoupled | bus |
 | --- | --- | --- | --- | --- | --- |
-| 0 Hz | 0.00 A | 0.00 A | 0.00 A | -0.00 A | ok |
-| 316 Hz | 23.10 A | 23.83 A | 0.11 A | -0.00 A | ok |
-| 632 Hz | 34.00 A | 47.66 A | 1.41 A | -0.00 A | limited |
-| 948 Hz | 14.88 A | 71.49 A | 3.96 A | -0.00 A | limited |
-| 1264 Hz | 5.25 A | 95.33 A | 4.72 A | -0.00 A | limited |
-```
+| 0 Hz | 0.00 A | 0.00 A | 0.00 A | 0.00 A | ok |
+| 316 Hz | 23.10 A | 23.83 A | 0.11 A | 0.00 A | ok |
+| 632 Hz | 34.00 A | 47.66 A | 1.41 A | 0.00 A | limited |
+| 948 Hz | 14.88 A | 71.49 A | 3.96 A | 0.00 A | limited |
+| 1264 Hz | 5.25 A | 95.33 A | 4.72 A | 0.00 A | limited |
 
 Three things are worth reading off that table. At 316 Hz the simulation lands within 3% of the
 analytic `we L iq / R`, 23.1 A against 23.8 A, which is the check that the coupled model is the model
@@ -250,7 +249,7 @@ nothing. The current limit is spent on the wrong axis and the reference was 5 A.
 current falls to 5.25 A: the q axis has collapsed, so there is nothing left to fill the d axis either.
 
 The last column is the fix. The usual feedforward `vd = -we L iq` with a d-axis PI holds id at zero
-across the whole reachable range, which is why the decoupled runs stay at -0.00 A while the others
+across the whole reachable range, which is why the decoupled runs stay at 0.00 A while the others
 saturate. Both axes freeze their integrator when the command is clamped at the bus - conditional
 integration, the rule `focsim/sim.py` already used - so a run above the ceiling, where the d command
 sits at the rail, does not wind up.
@@ -619,7 +618,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 105 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 106 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

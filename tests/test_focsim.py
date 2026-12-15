@@ -585,6 +585,16 @@ check("the d integrator stops charging while its command is at the rail",
       abs(_short.get("integ_d", float("nan")) - _long.get("integ_d", float("nan"))) < 1e-9,
       (_short.get("integ_d"), _long.get("integ_d")))
 
+# the coupling table in the README is a hand-copied block; check it against the live report, row by
+# row, because it had already drifted by a sign of zero that varies between machines
+_mo = motor_mod.get("5065-hub")
+_live_rows = [l for l in coupling.report(_mo).splitlines() if l.startswith("| ")]
+_text = open(__file__.rsplit("/", 2)[0] + "/README.md").read()
+_start = _text.index("| electrical frequency | d-axis current, no decoupling |")
+_readme_rows = [l for l in _text[_start:].split("\n\n")[0].splitlines() if l.startswith("| ")]
+check("the README coupling table is the table the command prints",
+      _readme_rows == _live_rows, [(a, b) for a, b in zip(_readme_rows, _live_rows) if a != b])
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

@@ -122,6 +122,11 @@ def sweep(motor, bandwidth_hz=1000.0, iq_ref=5.0, speeds_hz=None):
     return out
 
 
+def _no_negative_zero(x):
+    """Round a value that is zero within the printed precision to a positive zero."""
+    return 0.0 if abs(x) < 5e-3 else x
+
+
 def report(motor, bandwidth_hz=1000.0, iq_ref=5.0):
     """A short text block for the README and the CLI."""
     rows = sweep(motor, bandwidth_hz=bandwidth_hz, iq_ref=iq_ref)
@@ -135,9 +140,13 @@ def report(motor, bandwidth_hz=1000.0, iq_ref=5.0):
              "q-axis shortfall | d-axis current, decoupled | bus |",
              "| --- | --- | --- | --- | --- | --- |"]
     for r in rows:
+        # a held axis settles within rounding of zero, and "%.2f" prints that as -0.00 on some
+        # machines and 0.00 on others, so the README block would not reproduce from a clone
         lines.append("| %.0f Hz | %.2f A | %.2f A | %.2f A | %.2f A | %s |" % (
-            r["we_hz"], r["id_no_decoupling_a"], r["id_analytic_a"],
-            r["iq_error_no_decoupling_a"], r["id_decoupled_a"],
+            r["we_hz"], _no_negative_zero(r["id_no_decoupling_a"]),
+            _no_negative_zero(r["id_analytic_a"]),
+            _no_negative_zero(r["iq_error_no_decoupling_a"]),
+            _no_negative_zero(r["id_decoupled_a"]),
             "limited" if r["voltage_limited"] else "ok"))
     return "\n".join(lines)
 
