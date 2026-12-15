@@ -79,6 +79,7 @@ def js_coupling(cases):
         m = motor_mod.get(c["motor"])
         ceiling = coupling.max_electrical_hz(m, 5.0)
         payload.append({"R": m["R"], "L": m["L"], "ke": m["ke"], "vmax": m["vmax"],
+                        "polePairs": m.get("pole_pairs", 7),
                         "bandwidthHz": 1000.0, "iqRef": 5.0, "tEnd": 0.025,
                         "weHz": ceiling * c["weFrac"], "decoupled": c["decoupled"]})
     script = os.path.join(ROOT, "tools", "parity_coupling.js")

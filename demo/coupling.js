@@ -4,7 +4,10 @@
 // controller unless decoupled is set, and the plant
 //
 //     L did/dt = vd - R id + we L iq
-//     L diq/dt = vq - R iq - we L id - ke we
+//     L diq/dt = vq - R iq - we L id - (ke / p) we
+//
+// ke is V per *mechanical* rad/s, as motor.py documents, so the back-EMF at an electrical
+// frequency is ke * (we / p) with p the pole-pair count. Getting that wrong is a factor of p.
 //
 // tools/parity_check.py runs this file under node against the Python version, so the page and
 // the package cannot drift apart.
@@ -24,6 +27,7 @@ function simulateCoupling(motor, opts) {
   const Ts = 1.0 / fsw;
   const dt = Ts / substeps;
   const we = 2 * Math.PI * weHz;
+  const wm = we / (motor.polePairs || 7);      // ke is per mechanical rad/s
   const wc = 2 * Math.PI * bandwidth;
   const Kp = motor.L * wc;
   const Ki = motor.R * wc;
@@ -47,13 +51,13 @@ function simulateCoupling(motor, opts) {
       }
       const errQ = iqRef - iq;
       const trialQ = integQ + Ki * Ts * errQ;
-      let vq = Kp * errQ + trialQ + (bemfFeedforward ? motor.ke * we : 0.0);
+      let vq = Kp * errQ + trialQ + (bemfFeedforward ? motor.ke * wm : 0.0);
       if (Math.abs(vq) <= vmax) integQ = trialQ;
       vqCmd = Math.max(-vmax, Math.min(vmax, vq));
       peakV = Math.max(peakV, Math.abs(vdCmd), Math.abs(vqCmd));
     }
     const did = (vdCmd - R * id + we * L * iq) / L;
-    const diq = (vqCmd - R * iq - we * L * id - motor.ke * we) / L;
+    const diq = (vqCmd - R * iq - we * L * id - motor.ke * wm) / L;
     id += did * dt;
     iq += diq * dt;
   }
@@ -67,7 +71,8 @@ function steadyStateDCurrent(motor, iq, weRadS) {
 
 function maxElectricalHz(motor, iqRef, vmax) {
   const v = vmax === undefined ? motor.vmax : vmax;
-  return (v - motor.R * iqRef) / (motor.ke + motor.L * iqRef) / (2 * Math.PI);
+  const p = motor.polePairs || 7;
+  return (v - motor.R * iqRef) / (motor.ke / p + motor.L * iqRef) / (2 * Math.PI);
 }
 
 if (typeof module !== "undefined") {

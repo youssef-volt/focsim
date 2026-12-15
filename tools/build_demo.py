@@ -116,7 +116,7 @@ const $ = (id) => document.getElementById(id);
 function params() {
   const p = PRESETS[state.motor];
   return { R: p.R_ohm, L: p.L_uh * 1e-6, ke: p.ke, J: p.J_kgm2, B: p.B_nms,
-           vmax: p.vdc_v / Math.sqrt(3) };
+           polePairs: p.pole_pairs, vmax: p.vdc_v / Math.sqrt(3) };
 }
 
 function line(ctx, xs, ys, color, width) {
@@ -236,7 +236,8 @@ function couplingCard() {
   const free = simulateCoupling(motor, { bandwidthHz: state.bw, weHz: we });
   const fixed = simulateCoupling(motor, { bandwidthHz: state.bw, weHz: we, decoupled: true });
   const el = $("idx");
-  el.textContent = free.idFinal.toFixed(1) + " to " + fixed.idFinal.toFixed(1) + " A";
+  const fmt = (v) => (Math.abs(v) < 0.05 ? 0.0 : v).toFixed(1);   // no "-0.0 A" in the card
+  el.textContent = fmt(free.idFinal) + " to " + fmt(fixed.idFinal) + " A";
   el.title = "at " + we.toFixed(0) + " Hz electrical, " + state.motor +
              ": no d-axis control, then with the vd feedforward";
   $("wev").textContent = Math.round(100 * state.weFrac) + "% of " + ceiling.toFixed(0) + " Hz";
