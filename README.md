@@ -251,7 +251,9 @@ current falls to 5.25 A: the q axis has collapsed, so there is nothing left to f
 
 The last column is the fix. The usual feedforward `vd = -we L iq` with a d-axis PI holds id at zero
 across the whole reachable range, which is why the decoupled runs stay at -0.00 A while the others
-saturate.
+saturate. Both axes freeze their integrator when the command is clamped at the bus - conditional
+integration, the rule `focsim/sim.py` already used - so a run above the ceiling, where the d command
+sits at the rail, does not wind up.
 
 ### The same question for the whole speed loop
 
@@ -617,7 +619,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 104 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 105 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

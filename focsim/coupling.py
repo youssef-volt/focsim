@@ -18,6 +18,10 @@ gone into torque is going into a current that produces none.
 `decoupled=True` adds the usual feedforward vd = -we L iq and a d-axis PI holding id at zero,
 so the same experiment can show what the term is worth. Everything is still a model: no
 saturation, no iron loss, no temperature.
+
+Both PIs use conditional integration: when a command is clamped at the bus, its integrator stops
+where it is instead of charging against a voltage the inverter cannot deliver. That matters above
+the bus ceiling, where the d command sits at the rail for the whole run.
 """
 import math
 
@@ -56,18 +60,17 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
                 err_d = 0.0 - id_c
                 trial_d = integ_d + iq_pi["Ki"] * Ts * err_d
                 vd = iq_pi["Kp"] * err_d + trial_d - we * L * iq_c
-                integ_d = trial_d
+                vd_cmd = max(-vmax, min(vmax, vd))
+                if vd == vd_cmd:
+                    integ_d = trial_d      # conditional integration, the same rule as the q loop
             else:
-                vd = 0.0                     # nothing holds the d axis at all
+                vd_cmd = 0.0                 # nothing holds the d axis at all
             err_q = iq_ref - iq_c
             trial_q = integ_q + Ki * Ts * err_q
             vq = Kp * err_q + trial_q + (motor["ke"] * wm if bemf_feedforward else 0.0)
-            vd_cmd = max(-vmax, min(vmax, vd))
             vq_cmd = max(-vmax, min(vmax, vq))
             if (vq == vq_cmd):
                 integ_q = trial_q
-            if decoupled and abs(vd) > vmax:
-                integ_d = trial_d if abs(vd) <= vmax else integ_d
         # plant
         did = (vd_cmd - R * id_c + we * L * iq_c) / L
         diq = (vq_cmd - R * iq_c - we * L * id_c - motor["ke"] * wm) / L
@@ -75,12 +78,14 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
         iq_c += diq * dt
         t += dt
         if k % (substeps * 2) == 0:
-            trace.append({"t": t, "id": id_c, "iq": iq_c, "vd": vd_cmd, "vq": vq_cmd})
+            trace.append({"t": t, "id": id_c, "iq": iq_c, "vd": vd_cmd, "vq": vq_cmd,
+                          "integ_d": integ_d})
     last = trace[-1] if trace else {"id": 0.0, "iq": 0.0}
     peak_v = max(max(abs(p["vd"]), abs(p["vq"])) for p in trace) if trace else 0.0
     return {"trace": trace, "id_final": last["id"], "iq_final": last["iq"],
             "iq_error": iq_ref - last["iq"], "we_hz": we_hz, "decoupled": decoupled,
-            "peak_voltage_v": peak_v, "voltage_limited": peak_v >= vmax - 1e-9}
+            "peak_voltage_v": peak_v, "voltage_limited": peak_v >= vmax - 1e-9,
+            "integ_d": integ_d}
 
 
 def max_electrical_hz(motor, iq_ref=5.0, vmax=None):

@@ -575,6 +575,16 @@ check("and the coupling bus ceiling is the same root, linearly estimated",
       abs(coupling.max_electrical_hz(_mo, 5.0) - fw.linear_estimate_we(_mo, 5.0) / (2 * math.pi))
       < 1e-9)
 
+# the d integrator stops charging while its command is at the rail: the same rule as the q loop, so a
+# run above the bus ceiling does not wind up. There the d command is pinned for the whole run, so the
+# integrator's value must not depend on how long the run is.
+_drone = motor_mod.get("2207-drone")
+_short = coupling.simulate(_drone, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.002, decoupled=True)
+_long = coupling.simulate(_drone, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.006, decoupled=True)
+check("the d integrator stops charging while its command is at the rail",
+      abs(_short.get("integ_d", float("nan")) - _long.get("integ_d", float("nan"))) < 1e-9,
+      (_short.get("integ_d"), _long.get("integ_d")))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))
