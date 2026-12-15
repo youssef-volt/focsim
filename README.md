@@ -70,7 +70,7 @@ That 700 Hz is a 20 kHz loop's number. The delay is two *control periods*, not 1
 python3 -m focsim design --rate-sweep
 ```
 ```
-| control rate | delay | highest bandwidth under 10% overshoot | phase margin there | bandwidth x delay |
+| control rate | delay | max bandwidth at 10% overshoot | margin there | bw x delay |
 | --- | --- | --- | --- | --- |
 | 20.0 kHz | 100 us | 700 Hz | 64.8 deg | 0.070 |
 | 10.0 kHz | 200 us | 350 Hz | 64.8 deg | 0.070 |

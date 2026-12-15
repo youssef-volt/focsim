@@ -82,8 +82,8 @@ def rate_sweep(motor, rates_hz=RATE_SWEEP_HZ, limit_pct=OVERSHOOT_TARGET_PCT, to
 
 
 def rate_sweep_markdown(sweep):
-    lines = ["| control rate | delay | highest bandwidth under %.0f%% overshoot | phase margin there "
-             "| bandwidth x delay |" % sweep["limit_pct"],
+    lines = ["| control rate | delay | max bandwidth at %.0f%% overshoot | margin there "
+             "| bw x delay |" % sweep["limit_pct"],
              "| --- | --- | --- | --- | --- |"]
     for r in sweep["rows"]:
         lines.append("| %.1f kHz | %.0f us | %.0f Hz | %.1f deg | %.3f |"
