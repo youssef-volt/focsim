@@ -595,6 +595,23 @@ _readme_rows = [l for l in _text[_start:].split("\n\n")[0].splitlines() if l.sta
 check("the README coupling table is the table the command prints",
       _readme_rows == _live_rows, [(a, b) for a, b in zip(_readme_rows, _live_rows) if a != b])
 
+# the other two hand-copied tables in the same section are held to the same rule
+_mo = motor_mod.get("2207-drone")
+_speed_live = [l for l in coupling.speed_markdown(
+    coupling.speed_comparison(_mo, current_bandwidth_hz=1000.0, i_max=4.0,
+                              load_torque_step=0.020)).splitlines() if l.startswith("| ")]
+_start = _text.index("| how the cascade is run |")
+_speed_readme = [l for l in _text[_start:].split("\n\n")[0].splitlines() if l.startswith("| ")]
+check("the README speed comparison is the table the command prints",
+      _speed_readme == _speed_live, [(a, b) for a, b in zip(_speed_readme, _speed_live) if a != b])
+
+_limit_live = [l for l in coupling.limit_sweep_markdown(
+    coupling.limit_sweep(_mo, load_torque_step=0.020)).splitlines() if l.startswith("| ")]
+_start = _text.index("| current limit |")
+_limit_readme = [l for l in _text[_start:].split("\n\n")[0].splitlines() if l.startswith("| ")]
+check("the README current-limit sweep is the table the command prints",
+      _limit_readme == _limit_live, [(a, b) for a, b in zip(_limit_readme, _limit_live) if a != b])
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))
