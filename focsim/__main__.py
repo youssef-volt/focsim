@@ -459,25 +459,29 @@ def cmd_autotune(args):
             for hz in args.we_hz:
                 rec = autotune.record_step(mo, noise_a=args.noise[0], we_rad_s=hz * 2.0 * math.pi)
                 fit = autotune.fit_step(rec)
+                coupled = autotune.fit_step_coupled(rec, mo["ke"])
                 rows.append({"motor": name, "we_hz": hz,
                              "recording_we_hz": rec["we_rad_s"] / (2.0 * math.pi),
                              "R_ohm": None if fit is None else fit["R_ohm"],
                              "L_uh": None if fit is None else fit["L_h"] * 1e6,
-                             "fit": fit is not None})
+                             "fit": fit is not None,
+                             "R_coupled_ohm": coupled["R_ohm"],
+                             "L_coupled_uh": coupled["L_h"] * 1e6,
+                             "coupled_rms_a": coupled["rms_a"]})
         if args.json:
             print(json.dumps(rows, indent=1))
             return rows
-        print("%-12s %8s %10s %9s   %s" % ("motor", "we (Hz)", "R (ohm)", "L (uH)", "fit"))
+        print("%-12s %8s   %-24s %s" % ("motor", "we (Hz)", "first-order fit", "coupled fit"))
         for r in rows:
-            print("%-12s %8.0f %10s %9s   %s" % (
-                r["motor"], r["we_hz"],
-                "-" if r["R_ohm"] is None else "%.4f" % r["R_ohm"],
-                "-" if r["L_uh"] is None else "%.1f" % r["L_uh"],
-                "ok" if r["fit"] else "no usable rise"))
+            first = ("no usable rise" if not r["fit"]
+                     else "R %.4f, L %.1f uH" % (r["R_ohm"], r["L_uh"]))
+            print("%-12s %8.0f   %-24s R %.4f, L %.1f uH" % (
+                r["motor"], r["we_hz"], first, r["R_coupled_ohm"], r["L_coupled_uh"]))
         print("")
         print("A step taken while the machine is turning is not a standstill step: the d axis fills "
-              "while the q current rises, and the first-order fit has nothing to fit. The fit "
-              "refuses rather than returning a biased R.")
+              "while the q current rises, so the first-order fit has nothing to fit and refuses. "
+              "The coupled fit integrates both axes with the back-EMF term and recovers R and L "
+              "anyway, from the same recording.")
         return rows
     rep = autotune.report(motor_mod.EXAMPLES, names=args.motors, bandwidth_hz=args.bandwidth,
                           noise_levels=tuple(args.noise), seeds=args.seeds)

@@ -488,6 +488,20 @@ check("the CLI recording reports the frequency it was made at",
       all(abs(r["recording_we_hz"] - r["we_hz"]) < 1e-9 for r in _cli_turning),
       [(r["we_hz"], r["recording_we_hz"]) for r in _cli_turning])
 
+# the coupled fit: the same recording, a model that keeps the d axis
+_mo = motor_mod.EXAMPLES["2207-drone"]
+_rec700 = autotune.record_step(_mo, noise_a=0.05, seed=3, we_rad_s=700.0 * 2.0 * math.pi)
+_c700 = autotune.fit_step_coupled(_rec700, _mo["ke"])
+check("the coupled fit recovers R at 700 Hz within 1%",
+      abs(_c700["R_ohm"] - _mo["R_ohm"]) / _mo["R_ohm"] < 0.01, _c700["R_ohm"])
+check("and L within 2%",
+      abs(_c700["L_h"] - _mo["L_uh"] * 1e-6) / (_mo["L_uh"] * 1e-6) < 0.02, _c700["L_h"] * 1e6)
+_rec200 = autotune.record_step(_mo, noise_a=0.05, seed=4, we_rad_s=200.0 * 2.0 * math.pi)
+check("where the first-order fit refuses, the coupled one still answers",
+      autotune.fit_step(_rec200) is None
+      and abs(autotune.fit_step_coupled(_rec200, _mo["ke"])["R_ohm"] - _mo["R_ohm"])
+      / _mo["R_ohm"] < 0.01)
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

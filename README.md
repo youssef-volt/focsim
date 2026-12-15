@@ -478,7 +478,12 @@ biased R. It comes back with nothing.
 ```bash
 python3 -m focsim autotune --we-hz 0 200 700 --motors 2207-drone
 ```
+motor         we (Hz)   first-order fit          coupled fit
+2207-drone          0   R 0.1200, L 44.8 uH      R 0.1200, L 45.0 uH
+2207-drone        200   no usable rise           R 0.1200, L 45.0 uH
+2207-drone        700   no usable rise           R 0.1200, L 45.0 uH
 
+A step taken while the machine is turning is not a standstill step: the d axis fills while the q current rises, so the first-order fit has nothing to fit and refuses. The coupled fit integrates both axes with the back-EMF term and recovers R and L anyway, from the same recording.
 ```
 motor         we (Hz)    R (ohm)    L (uH)   fit
 2207-drone          0     0.1200      44.8   ok
@@ -500,9 +505,26 @@ and ends at -46 A. R taken from the final current there is -0.013 ohm. A fit tha
 would look exactly like a good one, and nothing in its output would say it was measuring back-EMF and
 not resistance.
 
-Refusing is the right failure, and it does mean the method is available only at standstill. A drive
-that cannot hold the rotor still needs a different experiment: a step while spinning, fitted against
-the coupled model rather than the first-order one.
+Refusing is the right failure for the first-order model, and the information is still in the
+recording, just in a different model. `fit_step_coupled` integrates both axes with the back-EMF term
+and fits R and L to the same trace by Gauss-Newton, taking the frequency and the flux linkage from the
+recording rather than from the fit:
+
+| electrical frequency | first-order fit | coupled fit | R error | L error |
+| --- | --- | --- | --- | --- |
+| 0 Hz | R 0.1200, L 44.8 uH | R 0.1200, L 45.0 uH | 0.05% | 0.19% |
+| 200 Hz | no usable rise | R 0.1200, L 45.0 uH | 0.04% | 0.05% |
+| 700 Hz | no usable rise | R 0.1200, L 45.0 uH | 0.02% | 0.01% |
+| 1400 Hz | no usable rise | R 0.1200, L 45.0 uH | 0.02% | 0.01% |
+
+Median of five seeds at 0.05 A rms of sense noise, against a true 0.1200 ohm and 45.0 uH. The coupled
+fit is better than the standstill fit even at standstill, which is not a surprise: it is given a
+richer model and the same data. What it buys is that the experiment no longer has to be done with the
+rotor held still, which is the case a drive cannot always arrange.
+
+The caveat is the one that applies to every number in this section. The recording is made by the same
+coupled model that is then fitted to it, so these errors are a floor, not an accuracy claim: a real
+winding at 1400 Hz has saturation, eddy currents and a temperature gradient that this model does not.
 
 ## Reproduce it
 
@@ -543,10 +565,10 @@ python3 -m focsim cascade --delay-sweep --delay-ms 2.0   # what a stale speed me
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 
 #    the same step taken while the machine is already turning: no fit, rather than a wrong one
-python3 -m focsim autotune --we-hz 0 200 700    # standstill fits; off standstill the fit refuses
+python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 90 checks, one of which reads the design table above
+python3 tests/test_focsim.py      # 93 checks, one of which reads the design table above
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

@@ -329,3 +329,94 @@ def to_markdown(rep):
                             row["free"]["L_err_pct_median"],
                             row["fixed"]["L_err_pct_median"]))
     return "\n".join(lines)
+
+def _simulate_coupled(v_step_v, R, L, ke, we_rad_s, fsw, substeps, delay_samples, t_end):
+    """The coupled dq plant driven by the same step, sampled at the control rate.
+
+    This is the model behind `record_step` with the d axis left in, written out so the fit can
+    evaluate it for any candidate R and L. vd is zero, so the d axis is not controlled: it fills
+    as the q current rises, and the back-EMF ke*we sits against the applied voltage.
+    """
+    ts = 1.0 / fsw
+    dt = ts / substeps
+    vq = [0.0] * max(0, int(delay_samples))
+    i = 0.0
+    i_d = 0.0
+    out = []
+    for _ in range(int(round(t_end / ts))):
+        if vq:
+            vq.append(v_step_v)
+            v = vq.pop(0)
+        else:
+            v = v_step_v
+        for _ in range(substeps):
+            i += (v - R * i - we_rad_s * L * i_d - ke * we_rad_s) / L * dt
+            i_d += (0.0 - R * i_d + we_rad_s * L * i) / L * dt
+        out.append(i)
+    return out
+
+
+def fit_step_coupled(rec, ke, R0=None, L0=None, iters=25, tol=1e-12):
+    """Fit R and L to a step recorded while the machine was turning, using the coupled model.
+
+    The first-order fit is only valid at standstill: off zero the d axis fills while the q current
+    rises, so the rise is not the curve it assumes and `fit_step` refuses rather than returning a
+    biased R. The information is still in the recording, it is just in a different model - this one
+    integrates both axes with the back-EMF term and fits the two parameters by Gauss-Newton against
+    the recorded current. `ke` and the frequency come from the recording, not from the fit: the drive
+    knows the speed it was running at and the flux linkage it identified at standstill.
+    """
+    import numpy as np
+    rows = rec["rows"]
+    meas = np.array([r["i"] for r in rows], dtype=float)
+    ts = 1.0 / rec["fsw"]
+    t_end = rec["t_end"]
+    we = float(rec["we_rad_s"])
+
+    def model(R, L):
+        return np.array(_simulate_coupled(rec["v_step_v"], R, L, ke, we, rec["fsw"], 20,
+                                          rec["delay_samples"], t_end), dtype=float)
+
+    R = float(R0) if R0 is not None else 0.1
+    L = float(L0) if L0 is not None else 1e-4
+    for _ in range(int(iters)):
+        base = model(R, L)
+        if len(base) != len(meas):
+            n = min(len(base), len(meas))
+            base = base[:n]
+            target = meas[:n]
+        else:
+            target = meas
+        res = target - base
+        cost = float(res @ res)
+        hR = max(1e-6 * abs(R), 1e-9)
+        hL = max(1e-6 * abs(L), 1e-12)
+        jR = (model(R + hR, L)[:len(target)] - base) / hR
+        jL = (model(R, L + hL)[:len(target)] - base) / hL
+        J = np.stack([jR, jL], axis=1)
+        try:
+            step, *_ = np.linalg.lstsq(J, res, rcond=None)
+        except np.linalg.LinAlgError:
+            break
+        if not np.all(np.isfinite(step)):
+            break
+        # a damped step: the coupled model is not linear in L over a wide range
+        scale = 1.0
+        for _ in range(12):
+            Rt, Lt = R + scale * step[0], L + scale * step[1]
+            if Rt <= 0 or Lt <= 0:
+                scale *= 0.5
+                continue
+            trial = model(Rt, Lt)[:len(target)]
+            if float((target - trial) @ (target - trial)) < cost:
+                R, L = Rt, Lt
+                break
+            scale *= 0.5
+        else:
+            break
+        if np.max(np.abs(scale * step)) < tol * max(abs(R), abs(L)):
+            break
+    final = model(R, L)[:len(meas)]
+    rms = float(np.sqrt(np.mean((meas - final) ** 2)))
+    return {"R_ohm": float(R), "L_h": float(L), "rms_a": rms, "we_rad_s": we,
+            "ke": float(ke), "coupled": True}
