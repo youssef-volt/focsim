@@ -80,7 +80,9 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
         if k % (substeps * 2) == 0:
             trace.append({"t": t, "id": id_c, "iq": iq_c, "vd": vd_cmd, "vq": vq_cmd,
                           "integ_d": integ_d})
-    last = trace[-1] if trace else {"id": 0.0, "iq": 0.0}
+    # the final state, not the last trace sample: the trace is written every second control period,
+    # so a run shorter than that would otherwise report a state up to 100 us before its own end
+    last = {"id": id_c, "iq": iq_c}
     peak_v = max(max(abs(p["vd"]), abs(p["vq"])) for p in trace) if trace else 0.0
     return {"trace": trace, "id_final": last["id"], "iq_final": last["iq"],
             "iq_error": iq_ref - last["iq"], "we_hz": we_hz, "decoupled": decoupled,

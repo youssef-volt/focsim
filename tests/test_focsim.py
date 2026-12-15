@@ -612,6 +612,16 @@ _limit_readme = [l for l in _text[_start:].split("\n\n")[0].splitlines() if l.st
 check("the README current-limit sweep is the table the command prints",
       _limit_readme == _limit_live, [(a, b) for a, b in zip(_limit_readme, _limit_live) if a != b])
 
+
+# simulate() reports the state at the end of the run, not the last trace sample: the trace is written
+# every second control period, so a short run used to report a state up to 100 us early, which is what
+# made the python and browser models look different at sub-millisecond horizons
+_mo = motor_mod.get("2207-drone")
+_a = coupling.simulate(_mo, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.00005, decoupled=True)
+_b = coupling.simulate(_mo, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.0001, decoupled=True)
+check("a short run reports its own final state, not the last trace sample",
+      abs(_a["id_final"] - _b["id_final"]) > 1.0, (_a["id_final"], _b["id_final"]))
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

@@ -234,8 +234,8 @@ and the numbers stop meaning anything.
 | electrical frequency | d-axis current, no decoupling | analytic we*L*iq/R | q-axis shortfall | d-axis current, decoupled | bus |
 | --- | --- | --- | --- | --- | --- |
 | 0 Hz | 0.00 A | 0.00 A | 0.00 A | 0.00 A | ok |
-| 316 Hz | 23.10 A | 23.83 A | 0.11 A | 0.00 A | ok |
-| 632 Hz | 34.00 A | 47.66 A | 1.41 A | 0.00 A | limited |
+| 316 Hz | 23.11 A | 23.83 A | 0.11 A | 0.00 A | ok |
+| 632 Hz | 34.00 A | 47.66 A | 1.42 A | 0.00 A | limited |
 | 948 Hz | 14.88 A | 71.49 A | 3.96 A | 0.00 A | limited |
 | 1264 Hz | 5.25 A | 95.33 A | 4.72 A | 0.00 A | limited |
 
@@ -618,7 +618,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 108 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 109 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
