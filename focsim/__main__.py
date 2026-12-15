@@ -470,9 +470,10 @@ def cmd_fieldweakening(args):
         return rep
     print(fieldweakening.to_markdown(rep))
     print("")
-    print("Steady state only: the dq voltage equations, not a simulation. The gain is small here "
-          "because these motors have little inductance for their back-EMF constant; the id current "
-          "is the part that costs, since it comes out of the same current circle as iq.")
+    print("Steady state only: the dq voltage equations, not a simulation. What the gain turns on is "
+          "L*id*p/ke, the fraction of the magnet flux the d-axis current cancels: the outrunners have "
+          "enough of it to buy tens of percent, and the high-resistance servo has almost none. The id "
+          "current is the part that costs, because it comes out of the same circle as iq.")
     return rep
 
 

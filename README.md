@@ -225,28 +225,30 @@ python3 -m focsim coupling --motor 5065-hub
 
 ```
 5065 hub motor (small vehicle), 1000 Hz loop, 5.0 A reference, back-EMF fed forward in both cases.
-The bus runs out at 212 Hz electrical, so the sweep stops there: above it the inverter saturates
+The bus runs out at 1264 Hz electrical, so the sweep stops there: above it the inverter saturates
 and the numbers stop meaning anything.
 
 | electrical frequency | d-axis current, no decoupling | analytic we*L*iq/R | q-axis shortfall | d-axis current, decoupled | bus |
 | --- | --- | --- | --- | --- | --- |
-| 0 Hz | 0.00 A | 0.00 A | 0.00 A | 0.00 A | ok |
-| 53 Hz | 4.00 A | 4.00 A | 0.00 A | -0.00 A | ok |
-| 106 Hz | 7.99 A | 8.00 A | 0.00 A | -0.00 A | ok |
-| 159 Hz | 11.97 A | 12.00 A | 0.01 A | -0.00 A | ok |
-| 212 Hz | 5.96 A | 16.00 A | 3.14 A | -0.00 A | limited |
+| 0 Hz | 0.00 A | 0.00 A | 0.00 A | -0.00 A | ok |
+| 316 Hz | 23.10 A | 23.83 A | 0.11 A | -0.00 A | ok |
+| 632 Hz | 34.00 A | 47.66 A | 1.41 A | -0.00 A | limited |
+| 948 Hz | 14.88 A | 71.49 A | 3.96 A | -0.00 A | limited |
+| 1264 Hz | 5.25 A | 95.33 A | 4.72 A | -0.00 A | limited |
 ```
 
-Two things are worth reading off that table. The simulation lands on the analytic `we L iq / R`
-within 0.3% everywhere the drive is not saturated, which is the check that the coupled model is the
-model it claims to be. And at 159 Hz electrical, the fastest this bus can hold 5 A against back-EMF,
-the d axis is carrying 12 A that produces no torque: the current limit is spent on the wrong axis,
-and the reference was 5 A. The usual feedforward `vd = -we L iq` with a d-axis PI holds it at zero
-across the whole reachable range.
+Three things are worth reading off that table. At 316 Hz the simulation lands within 3% of the
+analytic `we L iq / R`, 23.1 A against 23.8 A, which is the check that the coupled model is the model
+it claims to be; the 3% is the q-axis shortfall, because the d axis has already taken most of the
+voltage. That is the second thing, and it is the one worth the section: from 632 Hz on every row is
+`limited`, and the d axis is what does it. 34 A of id produces no torque and costs `we L id` volts,
+16 V of this 27.7 V bus at that speed, so the drive saturates while holding a current that does
+nothing. The current limit is spent on the wrong axis and the reference was 5 A. At the ceiling the d
+current falls to 5.25 A: the q axis has collapsed, so there is nothing left to fill the d axis either.
 
-The last row is the honest edge. At the bus ceiling the inverter saturates, the sweep stops being
-meaningful, and the table prints `limited` instead of a confident number. Above that speed the
-single-axis design is not merely optimistic, it does not apply.
+The last column is the fix. The usual feedforward `vd = -we L iq` with a d-axis PI holds id at zero
+across the whole reachable range, which is why the decoupled runs stay at -0.00 A while the others
+saturate.
 
 ### The same question for the whole speed loop
 
@@ -424,40 +426,53 @@ python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
 ```
 
 ```
+5065-hub: iq 5.0 A, 10.0 A of current headroom, bus 27.7 V.
+
 | electrical speed | mechanical speed | id needed | bus used | fits |
 | --- | --- | --- | --- | --- |
-| 218 Hz | 1872 rpm | -8.66 A | 95% | yes |
-| 223 Hz | 1910 rpm | -8.66 A | 97% | yes |
-| 227 Hz | 1947 rpm | -8.66 A | 99% | yes |
-| 232 Hz | 1985 rpm | -8.66 A | 101% | no |
-| 236 Hz | 2022 rpm | -8.66 A | 102% | no |
+| 1497 Hz | 12835 rpm | -8.66 A | 66% | yes |
+| 1730 Hz | 14829 rpm | -8.66 A | 76% | yes |
+| 1963 Hz | 16823 rpm | -8.66 A | 87% | yes |
+| 2195 Hz | 18816 rpm | -8.66 A | 97% | yes |
+| 2288 Hz | 19614 rpm | -8.66 A | 101% | no |
 
-Base speed 218 Hz (1872 rpm), field-weakened ceiling 230 Hz (1974 rpm): +5.4%, at an id of
+Base speed 1497 Hz (12835 rpm), field-weakened ceiling 2273 Hz (19481 rpm): +51.8%, at an id of
 -8.66 A.
 ```
 
 <p align="center">
-  <img src="results/fieldweakening.png" alt="left: the current circle and the voltage ellipses at 218 and 230 Hz, with the same iq reached at id = -8.7 A; right: base speed against field-weakened speed for the three example motors, +5.4, +6.0 and +0.1 percent" width="900">
+  <img src="results/fieldweakening.png" alt="left: the current circle and the voltage ellipses at 1497 and 2273 Hz, with the same iq reached at id = -8.7 A; right: base speed against field-weakened speed for the three example motors, +64.9, +51.8 and +1.6 percent" width="900">
 </p>
 
 <p align="center">
-  <sub>Left: at base speed the iq = 5 A point sits inside the voltage limit with id = 0. At 230 Hz
+  <sub>Left: at base speed the iq = 5 A point sits inside the voltage limit with id = 0. At 2273 Hz
   the limit has moved left and the same iq only fits at id = -8.7 A. Right: what that is worth on
   the three example motors, from 10 A of headroom.</sub>
 </p>
 
-The honest headline is that it is worth about 6%, not the factor of two a textbook chapter suggests,
-and the reason is in the motor parameters: these machines have little inductance for their back-EMF
-constant, so the flux an id of -8.66 A cancels is small next to the flux the magnets already make.
-The high-resistance servo gets nothing at all, 0.1%, because its current headroom is spent on
-holding iq rather than on cancelling flux.
+The gain is 52% here, 65% on the drone motor and 1.6% on the servo, and what it turns on is one
+ratio: `L*id*p/ke`, the fraction of the magnet flux the d-axis current cancels. On this motor an id
+of -8.66 A cancels about a third of it, so the voltage that held 1497 Hz holds 2273 Hz. The
+high-resistance servo has almost nothing to cancel, because its ke is large next to its inductance,
+so its current headroom goes on holding iq instead: it gets 1.6% and its id never passes 1 A.
+
+**Correction.** Earlier versions of this section reported +5.4, +6.0 and +0.1 percent, under a
+headline that field weakening was worth "about 6%, not the factor of two a textbook chapter
+suggests". Those numbers came from a unit error. `ke` is V per *mechanical* rad/s, which is what
+`motor.py` documents and what the simulations use, and this module and the coupling sweep were
+multiplying it by the *electrical* frequency. That overstates the back-EMF by the pole-pair count, so
+the base speed came out seven times too low on all three example motors and the gain was measured
+from the wrong operating point. The textbook reading was right and this repository was wrong. It was
+found by a torque sweep returning zero torque everywhere above base speed, which is not a physical
+answer; `test_the_two_ke_conventions_agree` now pins the steady-state modules to the mechanical
+convention so it cannot drift back.
 
 Two smaller things this pins down. The base speed here is the exact root of
-`(we L iq)^2 + (R iq + ke we)^2 = vmax^2`, which is 218 Hz; adding the two voltage terms instead of
-squaring them, as the coupling sweep does, gives 212 Hz. The linear version is the conservative one,
-and it is now checked against the exact root in the test file. And the ceiling is a one-dimensional
-search, because for a fixed speed the voltage magnitude is a quadratic in id with a closed-form
-minimum, so the best id is computed rather than stepped.
+`(we L iq)^2 + (R iq + ke we / p)^2 = vmax^2`, which is 1497 Hz; adding the two voltage terms instead
+of squaring them, as the coupling sweep does, gives 1264 Hz. The linear version is the conservative
+one, and it is now checked against the exact root in the test file. And the ceiling is a
+one-dimensional search, because for a fixed speed the voltage magnitude is a quadratic in id with a
+closed-form minimum, so the best id is computed rather than stepped.
 
 ## Tuning from a measurement
 
@@ -599,7 +614,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 100 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 104 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

@@ -6,7 +6,7 @@ under Limits. That is a real limitation, so it deserves a number rather than an 
 Here the plant has both axes:
 
     L did/dt = vd - R id + we L iq
-    L diq/dt = vq - R iq - we L id - ke we
+    L diq/dt = vq - R iq - we L id - (ke / p) we
 
 and the controller is the same q-axis PI the rest of the tool designs, with no d-axis
 controller and no decoupling term. That is what happens when someone takes the single-axis
@@ -37,6 +37,7 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
     Ts = 1.0 / fsw
     dt = Ts / substeps
     we = 2 * math.pi * we_hz
+    wm = we / motor.get("pole_pairs", 7)      # ke is per mechanical rad/s, so the back-EMF is ke*wm
     pi = loops.current_pi(motor, bandwidth_hz)
     Kp, Ki = pi["Kp"], pi["Ki"]
     vmax = motor["vmax"] if vmax is None else vmax
@@ -60,7 +61,7 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
                 vd = 0.0                     # nothing holds the d axis at all
             err_q = iq_ref - iq_c
             trial_q = integ_q + Ki * Ts * err_q
-            vq = Kp * err_q + trial_q + (motor["ke"] * we if bemf_feedforward else 0.0)
+            vq = Kp * err_q + trial_q + (motor["ke"] * wm if bemf_feedforward else 0.0)
             vd_cmd = max(-vmax, min(vmax, vd))
             vq_cmd = max(-vmax, min(vmax, vq))
             if (vq == vq_cmd):
@@ -69,7 +70,7 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
                 integ_d = trial_d if abs(vd) <= vmax else integ_d
         # plant
         did = (vd_cmd - R * id_c + we * L * iq_c) / L
-        diq = (vq_cmd - R * iq_c - we * L * id_c - motor["ke"] * we) / L
+        diq = (vq_cmd - R * iq_c - we * L * id_c - motor["ke"] * wm) / L
         id_c += did * dt
         iq_c += diq * dt
         t += dt
@@ -85,11 +86,13 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
 def max_electrical_hz(motor, iq_ref=5.0, vmax=None):
     """Electrical frequency at which the bus can just hold iq against back-EMF and coupling.
 
-    ke*we + R*iq + we*L*iq <= vmax, solved for we. Above this the drive saturates and the
-    numbers stop meaning anything, so the sweep below stays underneath it.
+    ke*wm + R*iq + we*L*iq <= vmax, solved for we, where wm = we / p is the mechanical speed and
+    ke is V per mechanical rad/s. Above this the drive saturates and the numbers stop meaning
+    anything, so the sweep below stays underneath it.
     """
     vmax = motor["vmax"] if vmax is None else vmax
-    return (vmax - motor["R"] * iq_ref) / (motor["ke"] + motor["L"] * iq_ref) / (2 * math.pi)
+    p = motor.get("pole_pairs", 7)
+    return (vmax - motor["R"] * iq_ref) / (motor["ke"] / p + motor["L"] * iq_ref) / (2 * math.pi)
 
 
 def sweep(motor, bandwidth_hz=1000.0, iq_ref=5.0, speeds_hz=None):

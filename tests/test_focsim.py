@@ -544,6 +544,37 @@ check("the peak a clamp cannot prevent scales with the delay",
 check("and the README quotes those two currents",
       "21.6 A at 100 us" in readme and "172 A at 800 us" in readme)
 
+
+# 42. ke is V per mechanical rad/s: the steady-state modules and the simulation must agree on it
+# (an earlier version of fieldweakening and coupling multiplied it by the electrical frequency, which
+# overstated the back-EMF by the pole-pair count and put the base speed seven times too low)
+_convention_bad = []
+for _name in sorted(motor_mod.EXAMPLES):
+    _mo = motor_mod.get(_name)
+    _p = _mo["pole_pairs"]
+    _wm = 300.0                      # mechanical rad/s
+    _we = _p * _wm                   # the electrical frequency that goes with it
+    _v = fw.voltage(_mo, 0.0, 2.0, _we)
+    # vq = R iq + we L id + ke wm, with id = 0, so the back-EMF term is ke times mechanical speed
+    if abs(_v["vq"] - (_mo["R"] * 2.0 + _mo["ke"] * _wm)) > 1e-9:
+        _convention_bad.append((_name, _v["vq"], _mo["R"] * 2.0 + _mo["ke"] * _wm))
+check("the steady-state voltage uses ke per mechanical rad/s", not _convention_bad,
+      _convention_bad)
+
+_mo = motor_mod.get("5065-hub")
+_we_base = fw.max_we_without_field_weakening(_mo, 5.0)
+check("the base speed is the exact root, so the bus is used up there",
+      abs(fw.voltage(_mo, 0.0, 5.0, _we_base)["mag"] - _mo["vmax"]) < 1e-6 * _mo["vmax"],
+      fw.voltage(_mo, 0.0, 5.0, _we_base)["mag"])
+_wrong = dict(_mo)
+_wrong["ke"] = _mo["ke"] * _mo["pole_pairs"]
+check("the electrical convention this package used to have was pole_pairs too low",
+      fw.max_we_without_field_weakening(_wrong, 5.0) < _we_base / 3.0,
+      (fw.max_we_without_field_weakening(_wrong, 5.0), _we_base))
+check("and the coupling bus ceiling is the same root, linearly estimated",
+      abs(coupling.max_electrical_hz(_mo, 5.0) - fw.linear_estimate_we(_mo, 5.0) / (2 * math.pi))
+      < 1e-9)
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))
