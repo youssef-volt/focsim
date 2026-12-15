@@ -364,6 +364,7 @@ def fig_fieldweakening():
     x = np.arange(len(names))
     ax.bar(x - 0.2, bases, width=0.4, color=TEAL, label="base speed")
     ax.bar(x + 0.2, tops, width=0.4, color=ACCENT, label="with field weakening")
+    ax.set_ylim(0, max(tops) * 1.18)          # room for the percentage above each bar
     for xi, b, tp in zip(x, bases, tops):
         ax.text(xi + 0.2, tp * 1.02, "%+.1f%%" % (100 * (tp / b - 1)), ha="center", fontsize=8.5,
                 color=INK)
