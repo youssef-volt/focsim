@@ -591,12 +591,13 @@ python3 -m focsim autotune --bus-error-sweep
 ```
 | bus error | R read back | R error | L read back | L error |
 | --- | --- | --- | --- | --- |
-| +0% | 0.1201 ohm (true 0.1200) | +0.1% | 45.0 uH (true 45.0) | +0.1% |
-| +2% | 0.1178 ohm (true 0.1200) | -1.9% | 44.2 uH (true 45.0) | -1.9% |
-| +5% | 0.1144 ohm (true 0.1200) | -4.7% | 42.9 uH (true 45.0) | -4.7% |
-| +10% | 0.1092 ohm (true 0.1200) | -9.0% | 40.9 uH (true 45.0) | -9.0% |
+| +0% | 0.1201 ohm (true 0.1200) | +0.0% | 45.0 uH (true 45.0) | +0.1% |
+| +2% | 0.1177 ohm (true 0.1200) | -1.9% | 44.2 uH (true 45.0) | -1.9% |
+| +5% | 0.1143 ohm (true 0.1200) | -4.7% | 42.9 uH (true 45.0) | -4.7% |
+| +10% | 0.1091 ohm (true 0.1200) | -9.0% | 40.9 uH (true 45.0) | -9.0% |
 
 The same recording, with the voltage it is told about scaled by the error in the first column. Resistance comes back -4.7% at a 5% bus error and -9.0% at 10%, and the inductance comes back by the same fraction - -4.7% at 5% - because the time constant is read off the shape of the rise while the voltage only sets its scale: L = tau * R, so a wrong volt is a wrong ohm and a wrong microhenry together. That is why this one is easy to miss: the fit still looks self-consistent, and both parameters are simply scaled. The Limits said a bus 5% high reads as 4.8% low resistance; measured here it is 4.7%. A drive that measures its own bus, or a recording that carries the measured one, has none of this.
+
 ```
 
 That both parameters move together is the useful part. A scaled fit does not look wrong: the curve

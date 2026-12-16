@@ -227,7 +227,7 @@ def fit_step(rec, delay_samples=None, tau_lo_s=None, tau_hi_s=None):
 BUS_ERROR_CASES = (0.0, 0.02, 0.05, 0.10)
 
 
-def bus_error_sweep(motor, cases=BUS_ERROR_CASES, seeds=5, noise_a=NOISE_A, quant_a=QUANT_A,
+def bus_error_sweep(motor, cases=BUS_ERROR_CASES, seeds=10, noise_a=NOISE_A, quant_a=QUANT_A,
                     fsw=20000.0, delay_samples=2):
     """What a wrong bus voltage does to the resistance the fit reads back.
 
