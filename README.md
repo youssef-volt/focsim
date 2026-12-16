@@ -527,21 +527,27 @@ python3 -m focsim sensing --duty-sweep
 ```
 
 ```
-| duty resolution | voltage step | current ripple | offset from the reference |
-| --- | --- | --- | --- |
-| continuous | - | 0.0000 A | -0.0 mA |
-| 12 bits | 4.7 mV | 0.0044 A | -0.6 mA |
-| 10 bits | 18.9 mV | 0.0155 A | +0.5 mA |
-| 8 bits | 75.8 mV | 0.0592 A | +6.8 mA |
-| 6 bits | 303.1 mV | 0.0016 A | +50.3 mA |
+| duty resolution | voltage step | current ripple | offset from the reference | overshoot | 10-90% rise |
+| --- | --- | --- | --- | --- | --- |
+| continuous | - | 0.0000 A | -0.0 mA | 8.1% | 200 us |
+| 12 bits | 4.7 mV | 0.0044 A | -0.6 mA | 8.1% | 200 us |
+| 10 bits | 18.9 mV | 0.0155 A | +0.5 mA | 8.1% | 200 us |
+| 8 bits | 75.8 mV | 0.0592 A | +6.8 mA | 8.3% | 200 us |
+| 6 bits | 303.1 mV | 0.0016 A | +50.3 mA | 9.3% | 200 us |
 
-Current loop 700 Hz holding 5.0 A, driven by a bridge whose duty is an integer count. The ripple is small in absolute terms and it grows as the step grows - 0.0044 A at 12 bits, 0.0592 A at 8 - but the number that matters is the offset: +6.8 mA at 8 bits and +50.3 mA at 6, where the loop stops dithering and settles a whole step off the reference. The continuous column is the model the rest of this repo uses, and the only one with no offset at all.
+Current loop 700 Hz holding 5.0 A, driven by a bridge whose duty is an integer count. The ripple is small in absolute terms and it grows as the step grows - 0.0044 A at 12 bits, 0.0592 A at 8 - but the number that matters is the offset: +6.8 mA at 8 bits and +50.3 mA at 6, where the loop stops dithering and settles a whole step off the reference. The continuous column is the model the rest of this repo uses, and the only one with no offset at all. What the resolution barely touches is the dynamics: the overshoot goes from 8.1% continuous to 9.3% at 6 bits, and the 10-90% rise stays at 200 us across every column, because the loop is still the same loop. The bridge resolution costs accuracy, not speed.
+
 ```
 
 Read the last row again: at 6 bits the ripple *falls* to 0.0016 A while the offset grows to 1% of
 the reference, because the loop has stopped dithering around it and settled into a slow oscillation
 one step wide. A coarse bridge does not show up as a noisy trace, it shows up as a current that is
 quietly not the one you asked for, which is the harder version to notice on a scope.
+
+The two right-hand columns are there to close the obvious worry, which is that a coarse duty would
+also slow the loop down. It does not: the 10-90% rise is 200 us in every row, and the overshoot only
+creeps from 8.1% to 9.3% at six bits. A bridge with poor resolution costs steady accuracy, and a
+loop designed against a continuous voltage still has the dynamics it was designed for.
 
 Six bits is deliberately worse than anything on a modern drive; 10 to 12 bits is where a small
 inverter sits, and there the offset is under 1 mA on this plant. What the table is for is knowing
@@ -810,7 +816,7 @@ python3 -m focsim autotune --bus-error-sweep   # what a wrong bus does to the fi
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 138 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 139 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

@@ -771,6 +771,13 @@ check("a wrong bus scales R and L together and leaves the fit looking consistent
 check("and the README carries that table verbatim",
       autotune.bus_error_markdown(_be) in _readme)
 
+check("a coarse duty costs accuracy, not the loop's dynamics",
+      all(r["rise_s"] is not None and abs(r["rise_s"] - _duty_rows[None]["rise_s"]) < 1e-6
+          for r in _r_duty["rows"])
+      and _duty_rows[6]["overshoot_pct"] < 1.25 * _duty_rows[None]["overshoot_pct"],
+      "overshoot %.1f%% -> %.1f%%"
+      % (_duty_rows[None]["overshoot_pct"], _duty_rows[6]["overshoot_pct"]))
+
 check("the README carries the duty-resolution table verbatim",
       sim.duty_markdown(_r_duty) in _readme)
 

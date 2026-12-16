@@ -213,22 +213,30 @@ def duty_sweep(motor, bandwidth_hz=700.0, cases=DUTY_CASES, i_ref=5.0, t_end=0.0
         tail = tr[int(0.75 * len(tr)):] or tr
         i_mean = sum(p["i"] for p in tail) / len(tail)
         rip = (sum((p["i"] - i_mean) ** 2 for p in tail) / len(tail)) ** 0.5
+        peak = max(p["i"] for p in tr)
+        t10 = next((p["t"] for p in tr if p["i"] >= 0.1 * i_ref), None)
+        t90 = next((p["t"] for p in tr if p["i"] >= 0.9 * i_ref), None)
         rows.append({"duty_bits": bits,
                      "step_mv": 0.0 if not bits else 1000.0 * 2.0 * motor["vmax"] / (2 ** bits),
                      "current_mean_a": i_mean, "current_ripple_a": rip,
-                     "offset_ma": 1000.0 * (i_mean - i_ref)})
+                     "offset_ma": 1000.0 * (i_mean - i_ref),
+                     "overshoot_pct": 100.0 * (peak - i_ref) / i_ref if i_ref else 0.0,
+                     "rise_s": (t90 - t10) if (t10 is not None and t90 is not None) else None})
     return {"motor": motor.get("label", motor.get("name")), "bandwidth_hz": bandwidth_hz,
             "i_ref": i_ref, "rows": rows}
 
 
 def duty_markdown(rep):
-    lines = ["| duty resolution | voltage step | current ripple | offset from the reference |",
-             "| --- | --- | --- | --- |"]
+    lines = ["| duty resolution | voltage step | current ripple | offset from the reference | "
+             "overshoot | 10-90% rise |",
+             "| --- | --- | --- | --- | --- | --- |"]
     for r in rep["rows"]:
         bits = "continuous" if not r["duty_bits"] else "%d bits" % r["duty_bits"]
         step = "-" if not r["duty_bits"] else "%.1f mV" % r["step_mv"]
-        lines.append("| %s | %s | %.4f A | %+.1f mA |" % (bits, step, r["current_ripple_a"],
-                                                          r["offset_ma"]))
+        rise = "never" if r["rise_s"] is None else "%.0f us" % (1e6 * r["rise_s"])
+        lines.append("| %s | %s | %.4f A | %+.1f mA | %.1f%% | %s |"
+                     % (bits, step, r["current_ripple_a"], r["offset_ma"],
+                        r["overshoot_pct"], rise))
     rows = {r["duty_bits"]: r for r in rep["rows"]}
     lines.append("")
     lines.append(
@@ -237,9 +245,13 @@ def duty_markdown(rep):
         "%.4f A at 8 - but the number that matters is the offset: %+.1f mA at 8 bits and %+.1f mA "
         "at 6, where the loop stops dithering and settles a whole step off the reference. The "
         "continuous column is the model the rest of this repo uses, and the only one with no offset "
-        "at all."
+        "at all. What the resolution barely touches is the dynamics: the overshoot goes from %.1f%% "
+        "continuous to %.1f%% at 6 bits, and the 10-90%% rise stays at %.0f us across every column, "
+        "because the loop is still the same loop. The bridge resolution costs accuracy, not speed."
         % (rep["bandwidth_hz"], rep["i_ref"], rows[12]["current_ripple_a"],
-           rows[8]["current_ripple_a"], rows[8]["offset_ma"], rows[6]["offset_ma"]))
+           rows[8]["current_ripple_a"], rows[8]["offset_ma"], rows[6]["offset_ma"],
+           rows[None]["overshoot_pct"], rows[6]["overshoot_pct"],
+           1e6 * rows[6]["rise_s"] if rows[6]["rise_s"] else 0.0))
     return "\n".join(lines)
 
 
