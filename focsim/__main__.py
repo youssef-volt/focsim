@@ -594,7 +594,8 @@ def cmd_sensing(args):
     return rep
 
 
-def main():
+def build_parser():
+    """The CLI's parser, on its own so a test can check the commands the README documents."""
     p = argparse.ArgumentParser(prog="focsim")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("design", help="print the loop design table")
@@ -686,8 +687,14 @@ def main():
     t.add_argument("--step-hz", type=float, default=50.0)
     t.add_argument("--json", action="store_true")
     t.set_defaults(func=cmd_tune)
-    args = p.parse_args()
+    return p
+
+
+def main(argv=None):
+    p = build_parser()
+    args = p.parse_args(argv)
     args.func(args)
+    return 0
 
 
 if __name__ == "__main__":

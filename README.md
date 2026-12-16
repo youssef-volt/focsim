@@ -683,7 +683,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 121 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 123 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

@@ -681,6 +681,26 @@ _cas_md = cascade.current_delay_markdown(_rep_cas)
 check("the README carries the cascade current-delay table verbatim", _cas_md in _readme,
       "table missing from README" if _cas_md not in _readme else "")
 
+# every command the README documents has to parse against the CLI it documents. This is the class of
+# defect that has shipped twice in this series: a flag renamed in the code, the README left behind.
+import shlex as _shlex
+from focsim.__main__ import build_parser as _build_parser
+_parser = _build_parser()
+_doc_cmds = []
+for _block in re.findall(r"```bash\n(.*?)```", _readme, re.S):
+    for _line in _block.replace("\\\n", " ").strip().splitlines():
+        _line = _line.split("#")[0].strip()
+        if _line.startswith("python3 -m focsim "):
+            _doc_cmds.append(_line.split(">")[0].strip())        # drop shell redirects
+_rejected = []
+for _c in _doc_cmds:
+    try:
+        _parser.parse_args(_shlex.split(_c)[3:])
+    except SystemExit:
+        _rejected.append(_c)
+check("every focsim command in the README parses", not _rejected, _rejected[:3])
+check("and the scan actually found the commands", len(_doc_cmds) >= 20, len(_doc_cmds))
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.
