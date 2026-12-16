@@ -526,6 +526,13 @@ def cmd_cascade(args):
 
 def cmd_autotune(args):
     """Fit R and L from a recorded voltage step, then design the loop from the fit."""
+    if getattr(args, "bus_error_sweep", False):
+        rep = autotune.bus_error_sweep(motor_mod.get(args.motors[0]), seeds=args.seeds)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+            return rep
+        print(autotune.bus_error_markdown(rep))
+        return rep
     if args.we_hz:
         rows = []
         for name in args.motors:
@@ -694,6 +701,8 @@ def build_parser():
     at.add_argument("--we-hz", type=float, nargs="+",
                     help="fit one recorded step per motor at these electrical frequencies, Hz, "
                          "instead of the full report; 0 is standstill")
+    at.add_argument("--bus-error-sweep", action="store_true",
+                    help="measure what a wrong bus voltage does to the R and L the fit reads back")
     at.add_argument("--json", action="store_true")
     at.set_defaults(func=cmd_autotune)
 

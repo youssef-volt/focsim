@@ -577,6 +577,33 @@ is a rounding error on top of it. It is also why the light-load current loop is 
 the sawtooth is larger than the mean current, so the loop is regulating a signal that crosses zero
 every period.
 
+### What a wrong bus voltage does to the fit
+
+The fit divides the current rise by the voltage the drive believes it applied. If the real bus is
+higher than the number in the recording, the winding saw more volts than the fit credits it with,
+and the extra current has to be explained by something: the resistance comes back low. The Limits
+said so in one line; `autotune --bus-error-sweep` measures it.
+
+```bash
+python3 -m focsim autotune --bus-error-sweep
+```
+
+```
+| bus error | R read back | R error | L read back | L error |
+| --- | --- | --- | --- | --- |
+| +0% | 0.1201 ohm (true 0.1200) | +0.1% | 45.0 uH (true 45.0) | +0.1% |
+| +2% | 0.1178 ohm (true 0.1200) | -1.9% | 44.2 uH (true 45.0) | -1.9% |
+| +5% | 0.1144 ohm (true 0.1200) | -4.7% | 42.9 uH (true 45.0) | -4.7% |
+| +10% | 0.1092 ohm (true 0.1200) | -9.0% | 40.9 uH (true 45.0) | -9.0% |
+
+The same recording, with the voltage it is told about scaled by the error in the first column. Resistance comes back -4.7% at a 5% bus error and -9.0% at 10%, and the inductance comes back by the same fraction - -4.7% at 5% - because the time constant is read off the shape of the rise while the voltage only sets its scale: L = tau * R, so a wrong volt is a wrong ohm and a wrong microhenry together. That is why this one is easy to miss: the fit still looks self-consistent, and both parameters are simply scaled. The Limits said a bus 5% high reads as 4.8% low resistance; measured here it is 4.7%. A drive that measures its own bus, or a recording that carries the measured one, has none of this.
+```
+
+That both parameters move together is the useful part. A scaled fit does not look wrong: the curve
+goes through the recording, the residuals are small, and the only symptom is that the resistance and
+the inductance are both 5% off in the same direction. It shows up later, as a current loop designed
+for a winding that does not exist.
+
 ## Field weakening above base speed
 
 The coupling section found the speed at which the bus runs out. Past that point the drive is
@@ -776,12 +803,13 @@ python3 -m focsim cascade --delay-sweep --delay-ms 2.0   # what a stale speed me
 
 # 9. identify R and L from a recorded voltage step, then design from the fit
 python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
+python3 -m focsim autotune --bus-error-sweep   # what a wrong bus does to the fit
 
 #    the same step taken while the machine is already turning: no fit, rather than a wrong one
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 136 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 138 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -826,8 +854,9 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 - **The autotune recording is synthetic.** It is made by the same first-order model that is then
   fitted to it, so the errors in that section are a floor, not an accuracy claim for a real winding:
   saturation, temperature and a d axis are all absent from the recording.
-- **The fit trusts the commanded voltage.** It divides by the voltage the drive thinks it applied. A
-  bus 5% above that reads as 4.8% low resistance, with no other symptom to give it away.
+- **The fit trusts the commanded voltage.** It divides by the voltage the drive thinks it applied.
+  A bus 5% above that reads as 4.7% low resistance, measured (`autotune --bus-error-sweep`), and the
+  inductance comes back low by the same fraction, so the fit still looks self-consistent.
 - **The speed loop treats the inner loop as a first-order lag.** That is a fair model at the 10:1
   design rule and a poor one at 1:1, where the margin drops to 24 degrees; the cascade section
   reports both the margin and what the simulation does, and they do not agree about how much it

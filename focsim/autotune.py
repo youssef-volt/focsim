@@ -223,6 +223,77 @@ def fit_step(rec, delay_samples=None, tau_lo_s=None, tau_hi_s=None):
             "delay_fixed": delay_samples is not None}
 
 
+#: bus errors to visit, as a fraction of the voltage the drive believes it applied
+BUS_ERROR_CASES = (0.0, 0.02, 0.05, 0.10)
+
+
+def bus_error_sweep(motor, cases=BUS_ERROR_CASES, seeds=5, noise_a=NOISE_A, quant_a=QUANT_A,
+                    fsw=20000.0, delay_samples=2):
+    """What a wrong bus voltage does to the resistance the fit reads back.
+
+    The fit divides the current rise by the voltage the drive thinks it applied. If the real bus is
+    higher than the number in the recording, the winding saw more volts than the fit credits it
+    with, and the extra current has to be explained by a lower resistance. ``cases`` is that error
+    as a fraction of the believed voltage: 0.05 means the bus was 5% above what was recorded.
+
+    This is the same plant and the same fit as ``one``, so it measures the bookkeeping, not the
+    model: at zero error it must come back with the true R.
+    """
+    motor = normalise(motor)
+    rows = []
+    for err in cases:
+        r_fit, l_fit = [], []
+        for seed in range(seeds):
+            # the plant is driven with the real bus; the recording is told the smaller number
+            true_step = motor["vmax"] * 0.05
+            rec = record_step(dict(motor), v_step_v=true_step, fsw=fsw,
+                              delay_samples=delay_samples, noise_a=noise_a, quant_a=quant_a,
+                              seed=seed)
+            rec = dict(rec)
+            rec["v_step_v"] = true_step / (1.0 + err)
+            f = fit_step(rec, delay_samples=float(delay_samples))
+            if f is not None:
+                r_fit.append(f["R_ohm"])
+                l_fit.append(f["L_uh"])
+        if not r_fit:
+            continue
+        r_med = sorted(r_fit)[len(r_fit) // 2]
+        l_med = sorted(l_fit)[len(l_fit) // 2]
+        rows.append({"bus_error_frac": err,
+                     "r_fit_ohm": r_med, "r_true_ohm": motor["R"],
+                     "r_error_pct": 100.0 * (r_med - motor["R"]) / motor["R"],
+                     "l_fit_uh": l_med, "l_true_uh": motor["L"] * 1e6,
+                     "l_error_pct": 100.0 * (l_med - motor["L"] * 1e6) / (motor["L"] * 1e6)})
+    return {"motor": motor.get("label", motor.get("name")), "seeds": seeds, "rows": rows}
+
+
+def bus_error_markdown(rep):
+    lines = ["| bus error | R read back | R error | L read back | L error |",
+             "| --- | --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        lines.append("| %+.0f%% | %.4f ohm (true %.4f) | %+.1f%% | %.1f uH (true %.1f) | %+.1f%% |"
+                     % (100.0 * r["bus_error_frac"], r["r_fit_ohm"], r["r_true_ohm"],
+                        r["r_error_pct"], r["l_fit_uh"], r["l_true_uh"], r["l_error_pct"]))
+    lines.append("")
+    rows = rep["rows"]
+    worst = max(rows, key=lambda r: abs(r["r_error_pct"]))
+    lines.append(
+        "The same recording, with the voltage it is told about scaled by the error in the first "
+        "column. Resistance comes back %.1f%% at a 5%% bus error and %.1f%% at 10%%, and the "
+        "inductance comes back by the same fraction - %.1f%% at 5%% - because the time constant is "
+        "read off the shape of the rise while the voltage only sets its scale: L = tau * R, so a "
+        "wrong volt is a wrong ohm and a wrong microhenry together. That is why this one is easy to "
+        "miss: the fit still looks self-consistent, and both parameters are simply scaled. The "
+        "Limits said a bus 5%% high reads as 4.8%% low resistance; measured here it is %.1f%%. A "
+        "drive that measures its own bus, or a recording that carries the measured one, has none of "
+        "this."
+        % (rows[2]["r_error_pct"] if len(rows) > 2 else 0.0,
+           rows[3]["r_error_pct"] if len(rows) > 3 else 0.0,
+           rows[2]["l_error_pct"] if len(rows) > 2 else 0.0,
+           abs(rows[2]["r_error_pct"]) if len(rows) > 2 else 0.0))
+    return "\n".join(lines)
+
+
 def design_from_fit(fit, bandwidth_hz):
     """The same zero-cancellation design as everywhere else, using the fitted R and L."""
     pi = loops.current_pi({"R": fit["R_ohm"], "L": fit["L_h"]}, bandwidth_hz)

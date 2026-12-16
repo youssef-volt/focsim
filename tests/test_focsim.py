@@ -760,6 +760,17 @@ check("the switching ripple is the closed form, at the duty the winding needs",
 check("and the README carries that ripple table verbatim",
       sim.ripple_markdown(_mo) in _readme)
 
+_be = autotune.bus_error_sweep(_mo)
+_be_rows = {round(r["bus_error_frac"], 3): r for r in _be["rows"]}
+check("a wrong bus scales R and L together and leaves the fit looking consistent",
+      abs(_be_rows[0.0]["r_error_pct"]) < 1.0
+      and -6.0 < _be_rows[0.05]["r_error_pct"] < -3.5
+      and abs(_be_rows[0.05]["l_error_pct"] - _be_rows[0.05]["r_error_pct"]) < 0.5,
+      "R %+.1f%% / L %+.1f%% at 5%%" % (_be_rows[0.05]["r_error_pct"],
+                                        _be_rows[0.05]["l_error_pct"]))
+check("and the README carries that table verbatim",
+      autotune.bus_error_markdown(_be) in _readme)
+
 check("the README carries the duty-resolution table verbatim",
       sim.duty_markdown(_r_duty) in _readme)
 
