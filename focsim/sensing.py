@@ -69,3 +69,60 @@ def to_markdown(rep):
         ov = "%.1f%%" % r["overshoot_pct"] if r["overshoot_pct"] is not None else "-"
         lines.append("| %s | %s | %s | %.3f A |" % (f, pm, ov, r["ripple_a"]))
     return "\n".join(lines)
+
+#: measurement delays to sweep, in whole control periods
+FEEDBACK_DELAYS = (0, 1, 2, 3, 4)
+
+
+def feedback_delay_one(motor, bandwidth_hz, feedback_delay_samples, fsw=20000.0,
+                       delay_samples=2, i_ref=5.0, t_end=0.012):
+    """One design, with the current the controller reads that many control periods old.
+
+    The margins are computed with the *total* loop delay, because a delay in the measurement path
+    and the same delay in the voltage path put the same phase into the loop gain: the characteristic
+    equation is 1 + C(s) P(s) e^(-s Td) either way. So the analytic column is a prediction, and the
+    simulated overshoot is the check on it.
+    """
+    pi = loops.current_pi(motor, bandwidth_hz)
+    ts = 1.0 / fsw
+    total = delay_samples + feedback_delay_samples
+    mg = loops.margins(lambda s: loops.current_loop(motor, pi["Kp"], pi["Ki"], s,
+                                                    delay_s=total * ts))
+    res = sim.sim_current_step(motor, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                              delay_samples=delay_samples, noise_a=0.0,
+                              feedback_delay_samples=feedback_delay_samples)
+    mt = metrics.step_metrics(res["trace"], "i", i_ref)
+    return {"feedback_delay_samples": feedback_delay_samples,
+            "delay_us": 1e6 * feedback_delay_samples * ts,
+            "total_delay_samples": total,
+            "phase_margin_deg": mg.get("phase_margin_deg"),
+            "overshoot_pct": mt.get("overshoot_pct"), "settling_s": mt.get("settling_s"),
+            "trace": res["trace"]}
+
+
+def feedback_delay_table(motor, bandwidth_hz=700.0, delays=FEEDBACK_DELAYS, **kw):
+    return [feedback_delay_one(motor, bandwidth_hz, d, **kw) for d in delays]
+
+
+def feedback_delay_markdown(rows, motor_name=None, bandwidth_hz=700.0, delay_samples=2,
+                            t_end=0.012):
+    head = ("A current measurement that is late by n control periods, %s at %.0f Hz, %.1f us per "
+            "period. Two periods of voltage delay are in every row, so the total is n+%d."
+            % (motor_name or "the motor", bandwidth_hz, 50.0, delay_samples))
+    lines = [head, "",
+             "| measurement delay | total loop delay | phase margin | overshoot | settling |",
+             "| --- | --- | --- | --- | --- |"]
+    for r in rows:
+        pm = "%.1f deg" % r["phase_margin_deg"] if r["phase_margin_deg"] is not None else "unstable"
+        ov = "%.1f%%" % r["overshoot_pct"] if r["overshoot_pct"] is not None else "-"
+        if r["settling_s"] is None:
+            st = "-"
+        elif r["settling_s"] >= 0.999 * t_end:
+            st = "not within %.0f ms" % (1e3 * t_end)     # still ringing at the end of the window
+        else:
+            st = "%.2f ms" % (1e3 * r["settling_s"])
+        unit = "period" if r["feedback_delay_samples"] == 1 else "periods"
+        lines.append("| %d %s (%.0f us) | %d periods | %s | %s | %s |"
+                     % (r["feedback_delay_samples"], unit, r["delay_us"],
+                        r["total_delay_samples"], pm, ov, st))
+    return "\n".join(lines)

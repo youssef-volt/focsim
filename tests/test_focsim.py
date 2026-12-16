@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -11,7 +12,11 @@ from focsim import autotune, cascade, coupling, fieldweakening as fw, loops, met
 fails = []
 
 
+ran = [0]
+
+
 def check(name, cond, detail=""):
+    ran[0] += 1
     if not cond:
         fails.append("%s %s" % (name, detail))
         print("FAIL", name, detail)
@@ -162,6 +167,32 @@ check("filtering costs phase margin",
 pms = [r["phase_margin_deg"] for r in rep["rows"]]
 check("margin falls as the filter corner falls", all(b <= a + 1e-9 for a, b in zip(pms, pms[1:])),
       " ".join("%.0f" % p for p in pms))
+
+# 18b. a zero measurement delay is the model exactly as it was
+fb0 = sim.sim_current_step(motor_mod.get("2207-drone"), 700.0)
+fb0b = sim.sim_current_step(motor_mod.get("2207-drone"), 700.0, feedback_delay_samples=0)
+check("no measurement delay leaves the trace identical", fb0["trace"] == fb0b["trace"])
+
+# 18c. a late measurement costs margin and overshoot, and the analytic column predicts the total delay
+fb_rows = sensing.feedback_delay_table(motor_mod.get("2207-drone"), 700.0)
+check("one late period costs about twelve degrees",
+      11.0 < fb_rows[0]["phase_margin_deg"] - fb_rows[1]["phase_margin_deg"] < 14.0,
+      "%.1f deg" % (fb_rows[0]["phase_margin_deg"] - fb_rows[1]["phase_margin_deg"]))
+check("one late period more than triples the overshoot",
+      fb_rows[1]["overshoot_pct"] > 3.0 * fb_rows[0]["overshoot_pct"],
+      "%.1f%% vs %.1f%%" % (fb_rows[1]["overshoot_pct"], fb_rows[0]["overshoot_pct"]))
+check("overshoot grows with every added period",
+      all(b["overshoot_pct"] > a["overshoot_pct"] for a, b in zip(fb_rows, fb_rows[1:])),
+      " ".join("%.0f%%" % r["overshoot_pct"] for r in fb_rows))
+_pi = loops.current_pi(motor_mod.get("2207-drone"), 700.0)
+_mg = loops.margins(lambda s: loops.current_loop(motor_mod.get("2207-drone"), _pi["Kp"], _pi["Ki"],
+                                                 s, delay_s=4 * 50e-6))
+check("the reported margin is the loop margin at the total delay",
+      abs(fb_rows[2]["phase_margin_deg"] - _mg["phase_margin_deg"]) < 1e-9,
+      "%.6f vs %.6f" % (fb_rows[2]["phase_margin_deg"], _mg["phase_margin_deg"]))
+md = sensing.feedback_delay_markdown(fb_rows, "2207-drone", 700.0)
+check("the late-measurement table renders, and says when a row never settles",
+      "measurement delay" in md and "not within 12 ms" in md, md.splitlines()[-1])
 
 # 19. the closed-form base speed agrees with a numeric scan of the voltage
 hub_motor = motor_mod.get("5065-hub")
@@ -613,6 +644,14 @@ check("the README current-limit sweep is the table the command prints",
       _limit_readme == _limit_live, [(a, b) for a, b in zip(_limit_readme, _limit_live) if a != b])
 
 
+# the late-measurement table in the README is hand-copied, so it is checked row by row against the code
+_fb_rows = sensing.feedback_delay_table(motor_mod.get("2207-drone"), 700.0)
+_fb_md = sensing.feedback_delay_markdown(_fb_rows, "2207-drone", 700.0)
+_readme = open(__file__.rsplit("/", 2)[0] + "/README.md").read()
+check("the README carries the late-measurement table verbatim", _fb_md in _readme,
+      "table missing from README" if _fb_md not in _readme else "")
+
+
 # simulate() reports the state at the end of the run, not the last trace sample: the trace is written
 # every second control period, so a short run used to report a state up to 100 us early, which is what
 # made the python and browser models look different at sub-millisecond horizons
@@ -621,6 +660,14 @@ _a = coupling.simulate(_mo, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.00005, dec
 _b = coupling.simulate(_mo, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.0001, decoupled=True)
 check("a short run reports its own final state, not the last trace sample",
       abs(_a["id_final"] - _b["id_final"]) > 1.0, (_a["id_final"], _b["id_final"]))
+
+# the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
+# drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
+# it. This check is one of them, so the total is the count so far plus this one.
+_m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
+check("the reproduce block states the real number of checks",
+      bool(_m) and int(_m.group(1)) == ran[0] + 1,
+      "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))
 
 print()
 if fails:

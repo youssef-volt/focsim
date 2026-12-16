@@ -9,8 +9,11 @@ modulation, the current limit, PI control with optional anti-windup, inertia and
 viscous friction, and a load torque step.
 
 What is not in the model: PWM ripple, dead time, magnetic saturation, cross
-coupling between the d and q axes, sensor noise and delay, temperature. The point
-is to size and sanity-check gains, not to predict a real current waveform.
+coupling between the d and q axes (except in the two-axis cascade), quantisation,
+temperature. Noise, a first-order feedback filter and transport delays on the
+voltage and on the current measurement are in it, each as a knob; see
+focsim/sensing.py for what the last two cost. The point is to size and
+sanity-check gains, not to predict a real current waveform.
 """
 import math
 
@@ -56,7 +59,7 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
                      delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
-                     tracking_s=None, current_limit_a=None):
+                     tracking_s=None, current_limit_a=None, feedback_delay_samples=0):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -65,6 +68,13 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
 
     ``gains`` overrides the design: pass ``(Kp, Ki)`` to run gains that did not come from this
     motor's parameters, which is how ``focsim.autotune`` scores a loop designed from a fit.
+
+    ``delay_samples`` is the transport delay in the voltage path: the controller computes a voltage
+    that the winding does not see until that many control periods later. ``feedback_delay_samples``
+    is the other half, and it is a separate thing: the current the controller *reads* is that many
+    control periods old. A shunt sampled early in the period and converted afterwards, or an
+    observer that reconstructs the current from previous samples, both hand the loop a stale number.
+    Zero is the model as it was.
     """
     import random
     rng = random.Random(seed)
@@ -86,9 +96,12 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
     t = 0.0
     trace = []
     vq = [0.0] * max(0, int(delay_samples))
+    fb = max(0, int(feedback_delay_samples))
+    i_hist = [i] * (fb + 1) if fb else None
     i_meas_f = i
     for _ in range(int(round(t_end / Ts))):
-        i_meas = i + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
+        i_seen = i_hist[0] if i_hist else i
+        i_meas = i_seen + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
         if alpha is not None:
             i_meas_f += alpha * (i_meas - i_meas_f)
             i_meas = i_meas_f
@@ -110,11 +123,14 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
         for _ in range(substeps):
             i += (v - motor["R"] * i - bemf) / motor["L"] * dt
             t += dt
+        if i_hist is not None:
+            i_hist.append(i)
+            i_hist.pop(0)
         trace.append({"t": round(t, 7), "i": i, "v": v, "u": integ})
     return {"bandwidth_hz": bandwidth_hz, "Kp": Kp, "Ki": Ki, "i_ref": i_ref,
             "anti_windup": anti_windup, "fsw": fsw, "vmax": vmax,
             "delay_samples": delay_samples, "noise_a": noise_a, "filter_hz": filter_hz,
-            "current_limit_a": current_limit_a,
+            "current_limit_a": current_limit_a, "feedback_delay_samples": feedback_delay_samples,
             "trace": trace}
 
 

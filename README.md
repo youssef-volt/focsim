@@ -391,6 +391,40 @@ The noise level is **assumed**, not measured: 0.30 A rms, roughly 3% of a 10 A r
 part of the split: noise sets the ripple, the filter corner sets the margin, and they are the same
 knob.
 
+### A current reading that arrives late
+
+Noise is one way the measurement lies. The other is age: a shunt sampled early in the control period
+and converted afterwards, or an observer that reconstructs the current from previous samples, hands
+the loop a number that is already old. That is a different defect from the two control periods of
+voltage delay every row above already carries, and it costs phase in the same currency.
+
+```bash
+python3 -m focsim sensing --motor 2207-drone --feedback-delay-sweep
+```
+
+```
+A current measurement that is late by n control periods, 2207-drone at 700 Hz, 50.0 us per period. Two periods of voltage delay are in every row, so the total is n+2.
+
+| measurement delay | total loop delay | phase margin | overshoot | settling |
+| --- | --- | --- | --- | --- |
+| 0 periods (0 us) | 2 periods | 64.8 deg | 8.1% | 0.65 ms |
+| 1 period (50 us) | 3 periods | 52.2 deg | 29.3% | 1.50 ms |
+| 2 periods (100 us) | 4 periods | 39.6 deg | 51.8% | 2.75 ms |
+| 3 periods (150 us) | 5 periods | 27.0 deg | 74.2% | 6.55 ms |
+| 4 periods (200 us) | 6 periods | 14.4 deg | 96.5% | not within 12 ms |
+```
+
+One extra period is enough to matter. The 700 Hz design has 64.8 degrees of margin and 8.1% of
+overshoot with a current reading taken on time; make that reading 50 us old and it has 52.2 degrees
+and 29.3%, for no other change. By three periods it is at 27 degrees, and at four it never settles
+inside a 12 ms window. The analytic column is not fitted to the simulation: it is the loop margin
+computed with the total delay, because a delay in the measurement path and the same delay in the
+voltage path put identical phase into the loop gain. The simulated overshoot is the check on it, and
+the two columns move together.
+
+This is why a 20 kHz loop at a 700 Hz bandwidth is not as conservative as 30:1 suggests. The delay
+budget is what gets spent, and the sensor is one of the places it goes.
+
 ### The same question for the speed loop
 
 The current loop models two control periods of transport delay. The speed loop modelled none, which
@@ -606,6 +640,7 @@ python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
 
 # 8. what current-sense noise costs, and what the filter that hides it costs
 python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
+python3 -m focsim sensing --motor 2207-drone --feedback-delay-sweep   # a current reading that is late
 
 # 9b. what the speed/current bandwidth ratio costs
 python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
@@ -618,7 +653,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 109 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 117 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -638,12 +673,13 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   limits real field weakening), and no thermal limit on holding id continuously.
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
-- **The sensing model is one knob.** Current-sense noise is Gaussian with an assumed level and the
-  filter is first order; quantisation and the observer's own dynamics are absent, so the real loop is
-  still a little worse than this one. The speed loop can be handed a delay in whole loop periods
-  (`speed_delay_steps`, and `cascade --delay-sweep` measures what it costs), but that is a pure
-  transport delay, not an encoder or an observer: neither is modelled, and the current loop's own
-  feedback path still has none.
+- **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
+  with an assumed level, the filter is first order, and a delay can be put on the current the
+  controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer
+  loop reads (`speed_delay_steps`). All three are pure: quantisation, a real observer's own dynamics
+  and an encoder's interpolation are absent, so the real loop is still a little worse than this one.
+  The delay is a transport delay on the measurement, not a model of how a particular sensor produces
+  it.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here adapts them as the bus sags or the motor heats.
 - **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
 - **The autotune recording is synthetic.** It is made by the same first-order model that is then
@@ -675,7 +711,7 @@ focsim/sim.py           discrete-time current loop and speed loop simulation
 focsim/cascade.py       what the speed/current bandwidth ratio costs, in margin and in time
 focsim/coupling.py         both axes with the cross terms, to measure what the single axis misses
 focsim/metrics.py       rise time, overshoot, settling, load dip
-focsim/sensing.py       current-sense noise and what the feedback filter costs
+focsim/sensing.py       current-sense noise, the filter that pays for it, and a late reading
 focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations
 focsim/autotune.py      R and L from a recorded voltage step, and the design that comes out of it
 focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening, autotune, cascade

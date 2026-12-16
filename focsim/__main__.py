@@ -566,6 +566,10 @@ def cmd_autotune(args):
 def cmd_sensing(args):
     """What current-sense noise does, and what the filter that hides it costs."""
     mo = motor_mod.get(args.motor)
+    if args.feedback_delay_sweep:
+        rows = sensing.feedback_delay_table(mo, args.bandwidth)
+        print(sensing.feedback_delay_markdown(rows, args.motor, args.bandwidth))
+        return
     rep = sensing.report(mo, args.motor, bandwidth_hz=args.bandwidth, noise_a=args.noise,
                          filters=sensing.FILTERS, t_end=args.t_end)
     if args.json:
@@ -626,6 +630,8 @@ def main():
     se.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
     se.add_argument("--bandwidth", type=float, default=700.0)
     se.add_argument("--noise", type=float, default=sensing.NOISE_A, help="rms sense noise, A")
+    se.add_argument("--feedback-delay-sweep", action="store_true",
+                    help="measure a late current measurement instead of the noise/filter trade")
     se.add_argument("--t-end", type=float, default=0.006)
     se.add_argument("--json", action="store_true")
     se.set_defaults(func=cmd_sensing)
