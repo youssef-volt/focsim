@@ -51,6 +51,11 @@ trusting that it does.
 
 The page runs `demo/engine.js`, which is the same discrete loop the Python package runs. `tools/parity_check.py` runs both on five parameter sets and compares rise time, overshoot and final value; the worst relative difference is about 1e-13, so the page cannot drift away from the CLI.
 
+The picture above is a capture of that page and `tools/make_screenshot.py` is what takes it, with
+headless Chrome. Run it after any change to the page: the page and the package are held together by
+the parity check, but the image in this README is only held to the page by that command, and until
+this was written the command did not exist here at all.
+
 ## Results
 
 <p align="center">
@@ -711,8 +716,9 @@ python3 -m focsim design --rate-sweep --json > results/rate_sweep.json
 # 3. rebuild every figure in this README from the committed result files
 python3 tools/make_figures.py
 
-# 4. rebuild the demo page
+# 4. rebuild the demo page, then re-capture the picture of it
 python3 tools/build_demo.py
+python3 tools/make_screenshot.py   # needs headless Chrome
 
 # 5. design for a motor you have parameters for
 python3 -m focsim tune --resistance-mohm 120 --inductance-uh 45 --ke 0.00584 \
@@ -744,7 +750,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 132 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 134 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

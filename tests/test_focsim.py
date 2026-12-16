@@ -756,6 +756,38 @@ check("the voltage the winding sees is a duty count, not the PI's number",
 check("the README carries the duty-resolution table verbatim",
       sim.duty_markdown(_r_duty) in _readme)
 
+# --- every image in this README has to have a command that writes it
+_builders = {
+    "autotune.png": "tools/make_figures.py",
+    "bandwidth_sweep.png": "tools/make_figures.py",
+    "current_loop.png": "tools/make_figures.py",
+    "fieldweakening.png": "tools/make_figures.py",
+    "sensing.png": "tools/make_figures.py",
+    "speed_loop.png": "tools/make_figures.py",
+    "windup.png": "tools/make_figures.py",
+    "demo_screenshot.png": "tools/make_screenshot.py",
+}
+_block = _readme.split("## Reproduce it", 1)[1].split("```", 2)[1]
+_shown = sorted(set(re.findall(r'src="((?:results|docs)/[^"]+)"', _readme)))
+check("every image in this README is written by a command the reproduce block runs",
+      bool(_shown) and all(
+          (os.path.exists(os.path.join(_root, _rel))
+           and (_rel.startswith("docs/")
+                or (_builders.get(os.path.basename(_rel), "<none>") in _block)))
+          for _rel in _shown),
+      ", ".join(_rel for _rel in _shown
+                if not (os.path.exists(os.path.join(_root, _rel))
+                        and (_rel.startswith("docs/")
+                             or (_builders.get(os.path.basename(_rel), "<none>") in _block))))
+      or "%d images, all accounted for" % len(_shown))
+check("and no image is committed without one",
+      all(_n in _builders and _builders[_n] in _block
+          for _n in os.listdir(os.path.join(_root, "results"))
+          if _n.endswith((".png", ".gif"))),
+      ", ".join(_n for _n in os.listdir(os.path.join(_root, "results"))
+                if _n.endswith((".png", ".gif"))
+                and not (_n in _builders and _builders[_n] in _block)))
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.
