@@ -480,6 +480,13 @@ def cmd_fieldweakening(args):
 def cmd_cascade(args):
     """What the speed/current bandwidth ratio costs, in margin and in the time domain."""
     mo = motor_mod.get(args.motor)
+    if args.noise_sweep:
+        rep = cascade.noise_sweep(mo, current_bandwidth_hz=args.current_bandwidth)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+        else:
+            print(cascade.noise_markdown(rep))
+        return rep
     if args.current_delay_sweep:
         rep = cascade.current_delay_sweep(mo, current_bandwidth_hz=args.current_bandwidth)
         if args.json:
@@ -654,6 +661,8 @@ def build_parser():
                     help="speed-measurement delay for --delay-sweep, ms")
     ca.add_argument("--current-delay-sweep", action="store_true",
                     help="sweep a stale current measurement against the cascade instead")
+    ca.add_argument("--noise-sweep", action="store_true",
+                    help="sweep sense noise and the feedback filter against the cascade instead")
     ca.add_argument("--imax", type=float, default=10.0, help="reference current limit, A")
     ca.add_argument("--json", action="store_true")
     ca.set_defaults(func=cmd_cascade)

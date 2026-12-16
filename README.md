@@ -454,6 +454,32 @@ Up to two control periods the cascade cannot tell. At three the rise time goes f
 margin near the limit looks like from the outside. The ten-to-one bandwidth ratio is what buys the
 tolerance, and it is why the current loop's own table degrades two periods earlier than this one.
 
+### The same sensing, seen from the speed loop
+
+`sensing` prices the noise on the current loop alone. The speed loop is wrapped around it, so the
+same 0.30 A rms of sense noise reaches it as current the drive did not ask for, and the filter that
+tames the inner loop is a phase cost the cascade has less of.
+
+```bash
+python3 -m focsim cascade --motor 2207-drone --noise-sweep
+```
+
+```
+| sense noise | feedback filter | speed ripple | current ripple | dip on the load step |
+| --- | --- | --- | --- | --- |
+| 0.00 A rms | none | 0.000 rad/s | 0.000 A | 2.1% |
+| 0.30 A rms | none | 0.072 rad/s | 0.199 A | 2.2% |
+| 0.30 A rms | 2000 Hz | 0.074 rad/s | 0.194 A | 2.2% |
+| 0.30 A rms | 1000 Hz | 0.078 rad/s | 0.205 A | 2.2% |
+
+Current loop 1000 Hz, speed loop 100 Hz, noise and filter as listed. The noise is assumed, the same 0.30 A rms the sensing section uses. It reaches both loops: current ripple 0.199 A and speed ripple 0.072 rad/s against a clean 0.000 and 0.000. The filter that is worth having on the current loop alone buys almost nothing here - 0.194 A at 2 kHz - and the dip on the load step does not move (2.1% clean, 2.2% with noise). At a ten-to-one ratio the outer loop is too slow to see the noise the inner loop rejects, which is the same reason this cascade tolerates a stale current reading that the current loop alone would not.
+```
+
+The noise is visible in both loops and the filter is not what fixes it: at a 10:1 ratio the outer
+loop is too slow to see what the inner loop rejects, so the load dip does not move (2.1% clean, 2.2%
+with noise) and the filter buys 0.005 A of ripple at 2 kHz. That is the same reason this cascade
+tolerates two control periods of stale current that the current loop alone would not.
+
 ### The same question for the speed loop
 
 The current loop models two control periods of transport delay. The speed loop modelled none, which
@@ -671,6 +697,7 @@ python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
 python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
 python3 -m focsim sensing --motor 2207-drone --feedback-delay-sweep   # a current reading that is late
 python3 -m focsim cascade --motor 2207-drone --current-delay-sweep   # the same delay inside the speed loop
+python3 -m focsim cascade --motor 2207-drone --noise-sweep   # and the sense noise, seen from the speed loop
 
 # 9b. what the speed/current bandwidth ratio costs
 python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
@@ -683,7 +710,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 124 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 128 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

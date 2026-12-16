@@ -138,7 +138,7 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
                    t_end=0.30, fsw=20000.0, substeps=40, i_max=10.0,
                    load_torque_step=0.0, load_step_time=0.15, anti_windup=True, vmax=None,
                    delay_samples=2, two_axis=False, d_control="none", speed_delay_steps=0,
-                   current_feedback_delay_samples=0):
+                   current_feedback_delay_samples=0, noise_a=0.0, filter_hz=None, seed=0):
     """Cascade: speed PI -> iq reference -> current PI -> voltage. Speed loop runs at fsw/10.
 
     ``two_axis`` adds the d axis and the cross-coupling terms to the plant:
@@ -151,6 +151,10 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
     single-axis design does when it is run on a real machine. With ``two_axis`` the current limit is
     applied to the vector magnitude sqrt(id^2 + iq^2) rather than to iq alone, because that is the
     current the drive and the winding see.
+
+    ``noise_a`` and ``filter_hz`` put sense noise on the current the inner loop reads, and a
+    first-order filter on that measurement - the same two knobs ``sim_current_step`` takes, at the
+    level where the speed loop has to live with the result.
 
     ``current_feedback_delay_samples`` delays the current the inner loop reads, in whole control
     periods - the same defect ``sim_current_step`` takes as ``feedback_delay_samples``, at the level
@@ -176,6 +180,12 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
     w_hist = [0.0] * max(0, int(speed_delay_steps))
     fb = max(0, int(current_feedback_delay_samples))
     i_hist = [0.0] * (fb + 1) if fb else None
+    import random
+    rng = random.Random(seed)
+    alpha = None
+    if filter_hz:
+        alpha = 1.0 - math.exp(-2 * math.pi * filter_hz * Ts)
+    i_meas_f = 0.0
     w_meas = 0.0
     i = 0.0
     i_d = 0.0
@@ -215,6 +225,11 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
         if t >= load_step_time:
             load = load_torque_step
         i_seen = i_hist[0] if i_hist else i
+        if noise_a:
+            i_seen += rng.gauss(0.0, noise_a)
+        if alpha is not None:
+            i_meas_f += alpha * (i_seen - i_meas_f)
+            i_seen = i_meas_f
         err_i = iq_ref - i_seen
         v_cmd, i_integ = _pi_step(err_i, i_integ, ci["Kp"], ci["Ki"], Ts, vmax, anti_windup)
         if two_axis:
@@ -260,4 +275,5 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
             "speed_delay_steps": int(speed_delay_steps),
             "speed_delay_s": float(speed_delay_steps) * Ts * slow,
             "current_feedback_delay_samples": int(current_feedback_delay_samples),
+            "noise_a": noise_a, "filter_hz": filter_hz,
             "trace": trace}

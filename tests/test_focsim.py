@@ -715,6 +715,22 @@ for _c in _doc_cmds:
 check("every focsim command in the README parses", not _rejected, _rejected[:3])
 check("and the scan actually found the commands", len(_doc_cmds) >= 20, len(_doc_cmds))
 
+# the cascade with sense noise: the default is unchanged, the noise shows up in both loops, and the
+# README carries the table the command prints
+_cn0 = sim.sim_speed_step(motor_mod.get("2207-drone"), 1000.0, 100.0, t_end=0.05)
+_cn0b = sim.sim_speed_step(motor_mod.get("2207-drone"), 1000.0, 100.0, t_end=0.05, noise_a=0.0)
+check("no sense noise leaves the cascade trace identical", _cn0["trace"] == _cn0b["trace"])
+_rep_noise = cascade.noise_sweep(motor_mod.get("2207-drone"))
+_r = _rep_noise["rows"]
+check("sense noise shows up as current ripple in the cascade",
+      _r[1]["current_ripple_a"] > 10 * max(_r[0]["current_ripple_a"], 1e-9),
+      "%.3f vs %.3f A" % (_r[1]["current_ripple_a"], _r[0]["current_ripple_a"]))
+check("and the load dip does not move with it",
+      abs(_r[1]["load_dip_pct"] - _r[0]["load_dip_pct"]) < 0.5,
+      "%.1f%% vs %.1f%%" % (_r[1]["load_dip_pct"], _r[0]["load_dip_pct"]))
+check("the README carries the cascade noise table verbatim",
+      cascade.noise_markdown(_rep_noise) in _readme)
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.

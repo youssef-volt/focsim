@@ -195,3 +195,62 @@ def current_delay_markdown(rep):
             first_bad["current_delay_samples"], first_bad["delay_us"],
             1e3 * first_bad["rise_s"], first_bad["dip_pct"]))
     return "\n".join(lines)
+
+#: sense-noise cases to visit in the cascade: (rms noise, feedback filter or None)
+NOISE_CASES = ((0.0, None), (0.3, None), (0.3, 2000.0), (0.3, 1000.0))
+
+
+def noise_sweep(motor, cases=NOISE_CASES, current_bandwidth_hz=1000.0, speed_bandwidth_hz=100.0,
+                w_ref=300.0, i_max=10.0, load_torque_step=0.020, load_step_time=0.15,
+                t_end=0.30, seed=0):
+    """What sense noise on the current costs the cascade, with and without a feedback filter.
+
+    ``sensing`` prices the noise on the current loop alone. The speed loop sees it as current the
+    drive did not intend, and the filter that tames it costs phase the cascade has less of. This
+    measures the three together: speed ripple, current ripple, and the dip on a load step.
+    """
+    fsw = FSW_HZ
+    rows = []
+    for noise_a, filter_hz in cases:
+        r = sim.sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=w_ref,
+                               i_max=i_max, load_torque_step=load_torque_step,
+                               load_step_time=load_step_time, t_end=t_end, fsw=fsw,
+                               noise_a=noise_a, filter_hz=filter_hz, seed=seed)
+        tr = r["trace"]
+        # the ripple window has to stop before the load step, or the dip is counted as ripple
+        tail = [p for p in tr if 0.6 * load_step_time <= p["t"] < load_step_time] or tr[len(tr) // 2:]
+        w_mean = sum(p["w"] for p in tail) / len(tail)
+        w_rip = (sum((p["w"] - w_mean) ** 2 for p in tail) / len(tail)) ** 0.5
+        i_mean = sum(p["i"] for p in tail) / len(tail)
+        i_rip = (sum((p["i"] - i_mean) ** 2 for p in tail) / len(tail)) ** 0.5
+        after = [p["w"] for p in tr if p["t"] >= load_step_time]
+        dip = 100.0 * (w_ref - min(after)) / w_ref if after else None
+        rows.append({"noise_a": noise_a, "filter_hz": filter_hz,
+                     "speed_ripple_rad_s": w_rip, "current_ripple_a": i_rip,
+                     "load_dip_pct": dip})
+    return {"motor": motor.get("label", motor.get("name")), "rows": rows,
+            "speed_bandwidth_hz": speed_bandwidth_hz, "current_bandwidth_hz": current_bandwidth_hz}
+
+
+def noise_markdown(rep):
+    lines = ["| sense noise | feedback filter | speed ripple | current ripple | dip on the load step |",
+             "| --- | --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        f = "none" if r["filter_hz"] is None else "%.0f Hz" % r["filter_hz"]
+        lines.append("| %.2f A rms | %s | %.3f rad/s | %.3f A | %.1f%% |" % (
+            r["noise_a"], f, r["speed_ripple_rad_s"], r["current_ripple_a"], r["load_dip_pct"]))
+    lines.append("")
+    rows = rep["rows"]
+    lines.append(
+        "Current loop %.0f Hz, speed loop %.0f Hz, noise and filter as listed. The noise is assumed, "
+        "the same 0.30 A rms the sensing section uses. It reaches both loops: current ripple %.3f A "
+        "and speed ripple %.3f rad/s against a clean %.3f and %.3f. The filter that is worth having "
+        "on the current loop alone buys almost nothing here - %.3f A at 2 kHz - and the dip on the "
+        "load step does not move (%.1f%% clean, %.1f%% with noise). At a ten-to-one ratio the outer "
+        "loop is too slow to see the noise the inner loop rejects, which is the same reason this "
+        "cascade tolerates a stale current reading that the current loop alone would not."
+        % (rep["current_bandwidth_hz"], rep["speed_bandwidth_hz"],
+           rows[1]["current_ripple_a"], rows[1]["speed_ripple_rad_s"],
+           rows[0]["current_ripple_a"], rows[0]["speed_ripple_rad_s"],
+           rows[2]["current_ripple_a"], rows[0]["load_dip_pct"], rows[1]["load_dip_pct"]))
+    return "\n".join(lines)
