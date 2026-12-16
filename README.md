@@ -136,6 +136,40 @@ Short tracking is conditional integration in disguise, long tracking is no anti-
 the fastest settling sits at `Tt = Kp/Ki`, which is the electrical time constant. `python3 -m focsim
 report` writes the three traces and the sweep to `results/windup.json`.
 
+### Whether the bus has the volts the design assumed
+
+Every loop in this repository is designed at one bandwidth on one bus. The gains are a ratio of volts
+to amps, so nothing in them knows how much bus is behind them: a PI with `Kp = L*wc` asks for
+`L*wc*i_ref` volts the moment the reference steps, on top of the `R*i_ref + ke*wm` it needs to hold
+it. Whether the bus has that sum is not a tuning question, and it decides whether the bandwidth in the
+design is a number the winding ever sees.
+
+`focsim bus` does that arithmetic for the three example motors, then runs the same gains on a bus that
+has sagged:
+
+```bash
+python3 -m focsim bus
+```
+
+```
+| motor | bus | vmax | volts to hold the reference | volts to swing it | together | share of vmax |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2207 drone motor (drivetrain-scale) | 16.8 V | 9.7 V | 0.60 V | 0.99 V | 1.59 V | 16% |
+| 5065 hub motor (small vehicle) | 48.0 V | 27.7 V | 0.25 V | 2.64 V | 2.89 V | 10% |
+| small servo motor (high resistance) | 12.0 V | 6.9 V | 4.00 V | 5.50 V | 9.50 V | 137% |
+
+The same 700 Hz loop on each example motor at its own bus, stepping to 5.0 A: the voltage a PI with Kp = L*wc asks for is the steady value plus one proportional kick, and whether the bus has it is not a matter of tuning. The small servo motor (high resistance) is the only one where it does not: 137% of vmax before the current moves at all, so its loop is voltage-bound from the start and the 700 Hz in its design is a number the winding never sees. The other two are at 10% and 16% of vmax, which is what a loop designed with headroom looks like.
+
+| bus | vmax | headroom over what the step needs | 10-90% rise | peak current | settles at |
+| --- | --- | --- | --- | --- | --- |
+| 12.0 V | 6.9 V | -2.6 V | 600 us | 5.00 A | 5.00 A |
+| 10.2 V | 5.9 V | -3.6 V | 700 us | 5.00 A | 5.00 A |
+| 8.4 V | 4.8 V | -4.6 V | 750 us | 5.00 A | 5.00 A |
+| 6.0 V | 3.5 V | -6.0 V | never | 4.33 A | 4.33 A |
+
+Current loop 700 Hz stepping to 5.0 A, gains designed once at the motor's own bus and never changed. That step needs 4.00 V to hold and 5.50 V to swing, 9.50 V together, against 6.9 V of vmax at 12.0 V of bus - 137% of vmax before the current moves. The swing is what the rise time pays: 600 us here against the 500 us a 700 Hz loop implies, because the PI saturates and the winding ramps at vmax/L. The steady value is what the reference pays: at 6.0 V of bus the loop settles at 4.33 A, 670 mA short, and never reaches 90% of the reference at all. The gains are a ratio of volts to amps and nothing in them knows how much bus is behind them.
+```
+
 ### A current limit on the current, and what it cannot do
 
 Everything above limits the *reference*. A drive that has to keep the current inside a rating clamps
@@ -815,8 +849,11 @@ python3 -m focsim autotune --bus-error-sweep   # what a wrong bus does to the fi
 #    the same step taken while the machine is already turning: no fit, rather than a wrong one
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
+# 9b. whether the bus has the volts the loop design assumed
+python3 -m focsim bus
+
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 139 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 143 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -856,7 +893,14 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   and an encoder's interpolation are absent, so the real loop is still a little worse than this one.
   The delay is a transport delay on the measurement, not a model of how a particular sensor produces
   it.
-- **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here adapts them as the bus sags or the motor heats.
+- **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here
+  adapts them as the bus sags or the motor heats. `bus` prices the first half. The design asks for
+  `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo
+  motor that is 9.50 V against 6.93 V of vmax at its own 12 V bus, so the loop is voltage-bound
+  before it starts and its 700 Hz is nominal. Run on a sagged bus the swing shows up as rise time
+  first (600 us at 12 V against the 500 us the bandwidth implies) and the steady value after that
+  (4.33 A on a 5 A reference at 6 V, never reaching 90%). Nothing here adapts, and a real drive
+  would either derate the bandwidth or raise the bus.
 - **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
 - **The autotune recording is synthetic.** It is made by the same first-order model that is then
   fitted to it, so the errors in that section are a floor, not an accuracy claim for a real winding:

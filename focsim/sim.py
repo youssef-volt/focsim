@@ -398,3 +398,109 @@ def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
             "current_feedback_delay_samples": int(current_feedback_delay_samples),
             "noise_a": noise_a, "filter_hz": filter_hz,
             "trace": trace}
+
+
+def headroom_requirement(motor, bandwidth_hz, i_ref, wm=0.0):
+    """The volts a current loop needs to make its bandwidth, against the volts the bus has.
+
+    A PI with ``Kp = L*wc`` asks for ``L*wc*i_ref`` volts above the steady value the moment the
+    reference steps, and ``R*i_ref + ke*wm`` holds it there. If the bus cannot supply the sum, the
+    loop is voltage-limited and the bandwidth in the design is not what the winding sees.
+    """
+    wc = 2.0 * math.pi * bandwidth_hz
+    v_steady = motor["R"] * i_ref + motor["ke"] * wm
+    v_swing = motor["L"] * wc * i_ref
+    v_req = v_steady + v_swing
+    return {"v_steady": v_steady, "v_swing": v_swing, "v_required": v_req,
+            "vmax": motor["vmax"], "headroom": motor["vmax"] - v_req,
+            "fraction": v_req / motor["vmax"] if motor["vmax"] else None}
+
+
+def bus_sweep(motor, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, buses=None, t_end=0.006, fsw=20000.0):
+    """Run the loop designed at the motor's own bus on a bus that has sagged.
+
+    The gains do not change: this is one design, and the question is what the same design does when
+    the volts it assumed are not there. Below the point where the bus can supply the step, the
+    current still arrives - the PI has nothing else to spend - but not in the time the bandwidth
+    promised, and the reference is not what it settles on.
+    """
+    if buses is None:
+        buses = (motor["vdc_v"], 0.85 * motor["vdc_v"], 0.7 * motor["vdc_v"], 0.5 * motor["vdc_v"])
+    rows = []
+    for v_bus in buses:
+        vmax = v_bus / 3 ** 0.5
+        r = sim_current_step(motor, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                             vmax=vmax, wm=wm)
+        tr = r["trace"]
+        tail = tr[int(0.75 * len(tr)):] or tr
+        i_mean = sum(p["i"] for p in tail) / len(tail)
+        peak = max(p["i"] for p in tr)
+        t10 = next((p["t"] for p in tr if p["i"] >= 0.1 * i_ref), None)
+        t90 = next((p["t"] for p in tr if p["i"] >= 0.9 * i_ref), None)
+        need = headroom_requirement(motor, bandwidth_hz, i_ref, wm)
+        rows.append({"bus_v": v_bus, "vmax": vmax, "peak_a": peak, "settled_a": i_mean,
+                     "headroom_v": vmax - need["v_required"],
+                     "v_used_max": max(abs(p["v"]) for p in tr),
+                     "rise_s": (t90 - t10) if (t10 is not None and t90 is not None) else None,
+                     "overshoot_pct": 100.0 * (peak - i_ref) / i_ref if i_ref else 0.0,
+                     "final_error_ma": 1000.0 * (i_mean - i_ref)})
+    return {"motor": motor.get("label", motor.get("name")), "bandwidth_hz": bandwidth_hz,
+            "i_ref": i_ref, "wm": wm,
+            "requirement": headroom_requirement(motor, bandwidth_hz, i_ref, wm), "rows": rows}
+
+
+def requirement_markdown(rows):
+    """Which of the example motors is voltage-bound before anything moves."""
+    lines = ["| motor | bus | vmax | volts to hold the reference | volts to swing it | together | "
+             "share of vmax |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    for r in rows:
+        lines.append("| %s | %.1f V | %.1f V | %.2f V | %.2f V | %.2f V | %.0f%% |"
+                     % (r["motor"], r["bus_v"], r["vmax"], r["v_steady"], r["v_swing"],
+                        r["v_required"], 100.0 * r["fraction"]))
+    worst = max(rows, key=lambda r: r["fraction"])
+    lines.append("")
+    lines.append(
+        "The same %.0f Hz loop on each example motor at its own bus, stepping to %.1f A: the "
+        "voltage a PI with Kp = L*wc asks for is the steady value plus one proportional kick, and "
+        "whether the bus has it is not a matter of tuning. The %s is the only one where it does "
+        "not: "
+        "%.0f%% of vmax before the current moves at all, so its loop is voltage-bound from the "
+        "start and the 700 Hz in its design is a number the winding never sees. The other two are "
+        "at %.0f%% and %.0f%% of vmax, which is what a loop designed with headroom looks like."
+        % (rows[0].get("bandwidth_hz", 700.0), rows[0].get("i_ref", 5.0),
+           worst["motor"], 100.0 * worst["fraction"],
+           100.0 * min(r["fraction"] for r in rows if r is not worst),
+           100.0 * sorted(r["fraction"] for r in rows)[1]))
+    return "\n".join(lines)
+
+
+def bus_markdown(rep):
+    need = rep["requirement"]
+    lines = ["| bus | vmax | headroom over what the step needs | 10-90% rise | peak current | "
+             "settles at |",
+             "| --- | --- | --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        rise = "never" if r["rise_s"] is None else "%.0f us" % (1e6 * r["rise_s"])
+        lines.append("| %.1f V | %.1f V | %+.1f V | %s | %.2f A | %.2f A |"
+                     % (r["bus_v"], r["vmax"], r["headroom_v"], rise, r["peak_a"], r["settled_a"]))
+    rows = rep["rows"]
+    full = rows[0]
+    last = rows[-1]
+    short = max(rows, key=lambda r: abs(r["final_error_ma"]))
+    lines.append("")
+    lines.append(
+        "Current loop %.0f Hz stepping to %.1f A, gains designed once at the motor's own bus and "
+        "never changed. That step needs %.2f V to hold and %.2f V to swing, %.2f V together, "
+        "against %.1f V of vmax at %.1f V of bus - %.0f%% of vmax before the current moves. "
+        "The swing is what the rise time pays: %.0f us here against the %.0f us a %.0f Hz loop "
+        "implies, because the PI saturates and the winding ramps at vmax/L. The steady value is "
+        "what the reference pays: at %.1f V of bus the loop settles at %.2f A, %.0f mA short, and "
+        "never reaches 90%% of the reference at all. The gains are a ratio of volts to amps and "
+        "nothing in them knows how much bus is behind them."
+        % (rep["bandwidth_hz"], rep["i_ref"], need["v_steady"], need["v_swing"],
+           need["v_required"], need["vmax"], rows[0]["bus_v"], 100.0 * (need["fraction"] or 0.0),
+           1e6 * full["rise_s"] if full["rise_s"] else 0.0,
+           1e6 * 0.35 / rep["bandwidth_hz"], rep["bandwidth_hz"],
+           short["bus_v"], short["settled_a"], abs(short["final_error_ma"])))
+    return "\n".join(lines)

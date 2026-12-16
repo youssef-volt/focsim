@@ -781,6 +781,30 @@ check("a coarse duty costs accuracy, not the loop's dynamics",
 check("the README carries the duty-resolution table verbatim",
       sim.duty_markdown(_r_duty) in _readme)
 
+# --- whether the bus has the volts the loop design assumed
+_need_rows = []
+for _n in sorted(motor_mod.EXAMPLES):
+    _m = motor_mod.get(_n)
+    _need = sim.headroom_requirement(_m, 700.0, 5.0)
+    _need.update({"motor": _m["label"], "bus_v": _m["vdc_v"], "bandwidth_hz": 700.0, "i_ref": 5.0})
+    _need_rows.append(_need)
+_servo = [r for r in _need_rows if "servo" in r["motor"]][0]
+check("the servo motor's design asks for more volts than its own bus has",
+      _servo["fraction"] > 1.2, "%.0f%% of vmax" % (100.0 * _servo["fraction"]))
+check("while the other two designs sit in a fraction of theirs",
+      max(r["fraction"] for r in _need_rows if r is not _servo) < 0.25,
+      "max %.0f%%" % (100.0 * max(r["fraction"] for r in _need_rows if r is not _servo)))
+_bs = sim.bus_sweep(motor_mod.get("servo-small"), 700.0, i_ref=5.0)
+check("a sagged bus costs the rise time first and the reference after that",
+      _bs["rows"][0]["rise_s"] < _bs["rows"][2]["rise_s"]
+      and abs(_bs["rows"][0]["final_error_ma"]) < 5.0
+      and _bs["rows"][-1]["settled_a"] < 0.9 * 5.0,
+      "rise %.0f -> %.0f us, settles %.2f A at %.1f V"
+      % (1e6 * _bs["rows"][0]["rise_s"], 1e6 * _bs["rows"][2]["rise_s"],
+         _bs["rows"][-1]["settled_a"], _bs["rows"][-1]["bus_v"]))
+check("and the README carries both bus tables verbatim",
+      sim.requirement_markdown(_need_rows) in _readme and sim.bus_markdown(_bs) in _readme)
+
 # --- every image in this README has to have a command that writes it
 _builders = {
     "autotune.png": "tools/make_figures.py",

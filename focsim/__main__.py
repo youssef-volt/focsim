@@ -618,6 +618,27 @@ def cmd_sensing(args):
     return rep
 
 
+def cmd_bus(args):
+    """Whether the bus has the volts the design assumed, per motor and then measured."""
+    rows = []
+    for name in sorted(motor_mod.EXAMPLES):
+        mo = motor_mod.get(name)
+        need = sim.headroom_requirement(mo, args.bandwidth, args.current)
+        need.update({"motor": mo["label"], "bus_v": mo["vdc_v"],
+                     "bandwidth_hz": args.bandwidth, "i_ref": args.current})
+        rows.append(need)
+    mo = motor_mod.get(args.motor)
+    rep = sim.bus_sweep(mo, args.bandwidth, i_ref=args.current, wm=args.speed_rpm * 2 * 3.141592653589793 / 60.0,
+                        t_end=args.t_end)
+    if args.json:
+        print(json.dumps({"requirements": rows, "sweep": rep}, indent=1))
+        return rep
+    print(sim.requirement_markdown(rows))
+    print("")
+    print(sim.bus_markdown(rep))
+    return rep
+
+
 def build_parser():
     """The CLI's parser, on its own so a test can check the commands the README documents."""
     p = argparse.ArgumentParser(prog="focsim")
@@ -705,6 +726,16 @@ def build_parser():
                     help="measure what a wrong bus voltage does to the R and L the fit reads back")
     at.add_argument("--json", action="store_true")
     at.set_defaults(func=cmd_autotune)
+
+    bu = sub.add_parser("bus", help="whether the bus has the volts the loop design assumed")
+    bu.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
+    bu.add_argument("--bandwidth", type=float, default=700.0, help="design bandwidth, Hz")
+    bu.add_argument("--current", type=float, default=5.0, help="step amplitude, A")
+    bu.add_argument("--speed-rpm", type=float, default=0.0,
+                    help="mechanical speed, rpm, so the back-EMF takes its share of the bus")
+    bu.add_argument("--t-end", type=float, default=0.006)
+    bu.add_argument("--json", action="store_true")
+    bu.set_defaults(func=cmd_bus)
 
     t = sub.add_parser("tune", help="design the current loop for a motor you describe")
     t.add_argument("--resistance-mohm", type=float, required=True, help="phase resistance, mOhm")
