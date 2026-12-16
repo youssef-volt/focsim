@@ -149,6 +149,52 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
 DUTY_CASES = (None, 12, 10, 8, 6)
 
 
+def ripple_peak_to_peak(motor, i_a, wm=0.0, fsw=20000.0):
+    """Current ripple inside one switching period, which the average-value model does not show.
+
+    The leg swings the whole bus, so while the duty is on the current rises and while it is off it
+    falls: the peak-to-peak swing over a period is ``vdc * D * (1 - D) * Ts / L``. The duty comes
+    from the voltage the winding needs at this operating point, ``D = 0.5 + v / vdc`` with
+    ``v = R i + ke wm``. Returns the duty as well, since the ripple peaks at D = 0.5 and vanishes at
+    the ends of the range.
+    """
+    v = motor["R"] * i_a + motor["ke"] * wm
+    duty = 0.5 + v / motor["vdc_v"]
+    duty = min(max(duty, 0.0), 1.0)
+    pp = motor["vdc_v"] * duty * (1.0 - duty) / fsw / motor["L"]
+    return {"duty": duty, "ripple_pp_a": pp, "fsw_hz": fsw}
+
+
+def ripple_markdown(motor, currents=(2.0, 5.0, 30.0), rates=(10000.0, 20000.0, 40000.0)):
+    """The switching ripple the average-value model leaves out, at a few rates and currents."""
+    lines = ["| switching frequency | %s |" % " | ".join("%.0f A" % i for i in currents),
+             "| --- |" + " --- |" * len(currents)]
+    worst = (0.0, None)
+    for fsw in rates:
+        cells = []
+        for i in currents:
+            r = ripple_peak_to_peak(motor, i, fsw=fsw)
+            frac = r["ripple_pp_a"] / i
+            cells.append("%.2f A (%.0f%%)" % (r["ripple_pp_a"], 100.0 * frac))
+            if frac > worst[0]:
+                worst = (frac, (fsw, i, r["ripple_pp_a"]))
+        lines.append("| %.0f kHz | %s |" % (fsw / 1000.0, " | ".join(cells)))
+    lines.append("")
+    fsw, i_a, pp = worst[1]
+    lines.append(
+        "Peak-to-peak current ripple inside one switching period, from `vdc * D * (1 - D) * Ts / "
+        "L`, with the duty the winding needs at that current. The bracket is the ripple as a "
+        "fraction of the current asked for. The average-value model this repo runs leaves all of "
+        "this out, and the worst cell is the light one: at %.0f kHz holding %.0f A this winding "
+        "ripples %.2f A peak to peak, %.0f%% of the reference, which is more than the current "
+        "itself. It falls as the current rises, because the duty moves away from 0.5 and the "
+        "fraction is divided by a bigger number: the ripple is a property of the bus, the winding "
+        "and the rate, not of the load. Compare it with the duty-resolution offset above, which is "
+        "milliamps: on this winding the ripple is what a shunt sees, and the resolution is not."
+        % (fsw / 1000.0, i_a, pp, 100.0 * worst[0]))
+    return "\n".join(lines)
+
+
 def duty_sweep(motor, bandwidth_hz=700.0, cases=DUTY_CASES, i_ref=5.0, t_end=0.006,
                fsw=20000.0, seed=0):
     """What a finite duty resolution costs a current loop designed as if it had none.

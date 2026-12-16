@@ -753,6 +753,13 @@ check("the voltage the winding sees is a duty count, not the PI's number",
       and any(abs(p["v"]) > 0.0 for p in _duty_tr["trace"]),
       "step %.4f V over %d samples" % (_step, len(_duty_tr["trace"])))
 
+_rip = sim.ripple_peak_to_peak(_mo, 5.0, fsw=20000.0)
+check("the switching ripple is the closed form, at the duty the winding needs",
+      abs(_rip["duty"] - 0.5357) < 0.001 and abs(_rip["ripple_pp_a"] - 4.64) < 0.01,
+      "duty %.4f, ripple %.3f A" % (_rip["duty"], _rip["ripple_pp_a"]))
+check("and the README carries that ripple table verbatim",
+      sim.ripple_markdown(_mo) in _readme)
+
 check("the README carries the duty-resolution table verbatim",
       sim.duty_markdown(_r_duty) in _readme)
 

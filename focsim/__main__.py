@@ -580,6 +580,9 @@ def cmd_autotune(args):
 def cmd_sensing(args):
     """What current-sense noise does, and what the filter that hides it costs."""
     mo = motor_mod.get(args.motor)
+    if args.ripple_sweep:
+        print(sim.ripple_markdown(mo))
+        return
     if args.duty_sweep:
         rep = sim.duty_sweep(mo, args.bandwidth, i_ref=args.duty_i_ref, t_end=args.t_end)
         if args.json:
@@ -656,6 +659,9 @@ def build_parser():
                     help="measure a late current measurement instead of the noise/filter trade")
     se.add_argument("--duty-sweep", action="store_true",
                     help="measure a finite duty resolution instead of sense noise")
+    se.add_argument("--ripple-sweep", action="store_true",
+                    help="the current ripple inside one switching period, which the average-value "
+                         "model leaves out")
     se.add_argument("--duty-i-ref", type=float, default=5.0,
                     help="current to hold during --duty-sweep, A")
     se.add_argument("--t-end", type=float, default=0.006)

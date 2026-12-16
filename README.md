@@ -229,6 +229,7 @@ it fills up with speed:
 ```bash
 python3 -m focsim sensing --noise 0.3
 python3 -m focsim sensing --duty-sweep
+python3 -m focsim sensing --ripple-sweep
 python3 -m focsim coupling --motor 5065-hub
 ```
 
@@ -546,6 +547,36 @@ Six bits is deliberately worse than anything on a modern drive; 10 to 12 bits is
 inverter sits, and there the offset is under 1 mA on this plant. What the table is for is knowing
 which end of that range your loop is on before blaming the tuning for an offset the bridge owns.
 
+### The ripple inside a switching period
+
+Everything above is an average-value model: it computes one voltage per control period and applies
+it for the whole period. A bridge does not do that. It switches, and while the duty is on the current
+rises and while it is off the current falls, so the winding carries a sawtooth the model never shows.
+That sawtooth is what a shunt samples, and its size is `vdc * D * (1 - D) * Ts / L` peak to peak,
+largest at 50% duty.
+
+```bash
+python3 -m focsim sensing --ripple-sweep
+```
+
+```
+| switching frequency | 2 A | 5 A | 30 A |
+| --- | --- | --- | --- |
+| 10 kHz | 9.33 A (466%) | 9.29 A (186%) | 7.62 A (25%) |
+| 20 kHz | 4.66 A (233%) | 4.64 A (93%) | 3.81 A (13%) |
+| 40 kHz | 2.33 A (117%) | 2.32 A (46%) | 1.90 A (6%) |
+
+Peak-to-peak current ripple inside one switching period, from `vdc * D * (1 - D) * Ts / L`, with the duty the winding needs at that current. The bracket is the ripple as a fraction of the current asked for. The average-value model this repo runs leaves all of this out, and the worst cell is the light one: at 10 kHz holding 2 A this winding ripples 9.33 A peak to peak, 466% of the reference, which is more than the current itself. It falls as the current rises, because the duty moves away from 0.5 and the fraction is divided by a bigger number: the ripple is a property of the bus, the winding and the rate, not of the load. Compare it with the duty-resolution offset above, which is milliamps: on this winding the ripple is what a shunt sees, and the resolution is not.
+```
+
+Read the light-load column twice: at 20 kHz holding 5 A this winding ripples 4.64 A peak to peak,
+93% of the reference, and at 2 A the sawtooth is more than twice the current itself, so the loop is
+regulating a signal that crosses zero every period. Put beside the duty-resolution table above, that ordering is the point: the resolution's offset is
+milliamps, the ripple is amps. On this winding the ripple is what a shunt sees, and the resolution
+is a rounding error on top of it. It is also why the light-load current loop is the hard one: at 2 A
+the sawtooth is larger than the mean current, so the loop is regulating a signal that crosses zero
+every period.
+
 ## Field weakening above base speed
 
 The coupling section found the speed at which the bus runs out. Past that point the drive is
@@ -750,7 +781,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 134 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 136 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -769,10 +800,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   no controller behind the id it reports, no saturation (L is a constant, and saturation is what
   limits real field weakening), and no thermal limit on holding id continuously.
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
-- **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay.
-  The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is the resolution
-  of the bridge and not its switching: the ripple current inside a switching period, dead time,
-  device drops and switching noise are still absent. Dead time is the one worth
+- **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
+  transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
+  the resolution of the bridge and not its switching, and the ripple current inside a period is
+  computed in closed form (`sensing --ripple-sweep`) rather than simulated - the loop never sees it.
+  Dead time, device drops and switching noise are still absent. Dead time is the one worth
   explaining, because it looks cheap to add and is not: at the average-value level its effect is a
   voltage that is short by `t_dead * fsw * vbus` in the direction opposing the current, and a PI
   integrator absorbs a constant like that within a few periods. I tried it here (a `sign(i)` term in
