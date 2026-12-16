@@ -823,6 +823,12 @@ check("and once the duty is past the rail the same dead time costs hundreds of m
 check("the README carries the switching tables verbatim",
       switching.to_markdown(_sw) in _readme)
 
+check("the diode drop is small everywhere, and smaller than the dead time at the rail",
+      all(abs(r["change_ma"]) < 20.0 for r in _sw["device"])
+      and min(r["change_ma"] for r in _sw["device"]) > -30.0,
+      "range %+.0f to %+.0f mA" % (min(r["change_ma"] for r in _sw["device"]),
+                                   max(r["change_ma"] for r in _sw["device"])))
+
 # --- every image in this README has to have a command that writes it
 _builders = {
     "autotune.png": "tools/make_figures.py",

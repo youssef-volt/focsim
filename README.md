@@ -652,7 +652,8 @@ period, and around every transition both switches are off for the dead time, dur
 freewheels through a diode and the leg sits at the rail the current is flowing away from. At the
 average-value level that is a constant voltage error, and the Limits section says the integrator
 absorbs it - which was an argument, not a measurement. `focsim switching` integrates the period
-itself at a fine step and puts the dead time where it belongs:
+itself at a fine step and puts the dead time where it belongs, with the diode's own forward drop in
+the interval where a diode is what carries the current:
 
 ```bash
 python3 -m focsim switching --motor servo-small
@@ -676,6 +677,18 @@ python3 -m focsim switching --motor servo-small
 First table: 700 Hz current loop at standstill, 1.0 us of dead time worth 0.28 V against 13.86 V of rail. It moves the settled current by +4 mA at the rating and +6 mA at 0.05 A - nothing - because the loop has volts to spare and the integrator absorbs a constant voltage error within a few periods. That is what the average-value model said it would do, and at this operating point it was right. What the small references show is not dead time at all: the switching ripple is 0.70 A peak to peak, so a 0.20 A reference is inside its own ripple and the loop cannot hold it, whatever the dead time is doing.
 
 Second table: the same 5.0 A reference at speed. Up to 1910 rpm the loop still has headroom and the dead time is absorbed as before (+1 mA). From 3820 rpm the voltage the reference needs is past the rail - duty would have to be 1.14 - so the command sits at the limit, the integrator can no longer absorb anything, and the same dead time shows up directly: 2.400 A against 2.660 A, -260 mA, at 4584 rpm. The dead time did not change; what changed is whether the loop had the volts to compensate it.
+
+| reference | speed | ideal bridge | with a 0.7 V diode drop | change |
+| --- | --- | --- | --- | --- |
+| 5.00 A | standstill | 4.936 A | 4.940 A | +3 mA |
+| 1.00 A | standstill | 0.720 A | 0.721 A | +2 mA |
+| 0.20 A | standstill | -0.128 A | -0.128 A | +1 mA |
+| 0.05 A | standstill | -0.268 A | -0.267 A | +1 mA |
+| 5.00 A | 1910 rpm | 4.998 A | 4.999 A | +1 mA |
+| 5.00 A | 3820 rpm | 2.400 A | 2.387 A | -13 mA |
+| 5.00 A | 4584 rpm | 1.200 A | 1.187 A | -13 mA |
+
+Third table: the diode drop, which the model did not have. A real leg sits a diode drop past the rail while a diode carries it; here that is 0.7 V. It is worth +3 mA at 5.00 A and +1 mA at 0.05 A, and -13 mA at the rail - small everywhere, because the drop only acts during the dead interval, which is 1.0 us of a 50 us period. So the device is not what limits this loop either: with headroom the integrator absorbs it like the dead time, and at the rail it is a tenth of what the dead time costs there.
 ```
 
 ## Field weakening above base speed
@@ -889,7 +902,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 147 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 148 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -923,7 +936,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   microsecond costs 260 mA. The small-current behaviour is not dead time at all: at 20 kHz this
   winding's ripple is 0.70 A peak to peak, so a 0.20 A reference sits inside its own ripple and no
   loop holds it. Still absent from the switching model are the diode drop and the blanking, which is
-  where a real drive's crossover distortion comes from.
+  where a real drive's crossover distortion comes from. The diode's forward drop is in the model now
+  (`switching`, 0.7 V assumed) and it is worth +3 mA at 5 A, +1 mA at 0.05 A and -13 mA at the rail:
+  it acts only during the dead interval, a 50th of the period, so it is a tenth of what the dead time
+  costs even where the loop cannot compensate it.
 - **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
   with an assumed level, the filter is first order, and a delay can be put on the current the
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer

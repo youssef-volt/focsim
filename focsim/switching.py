@@ -17,7 +17,7 @@ from . import loops
 
 
 def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_end=0.006,
-                  substeps=200, wm=0.0, vmax=None):
+                  substeps=200, wm=0.0, vmax=None, diode_drop_v=0.0):
     """One switching period at a time, with the dead time in the transitions.
 
     ``dead_time_s`` is split evenly between the two edges of the period, so a period is: dead, upper
@@ -60,7 +60,8 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
             if k == substeps // 2:
                 i_mid = i
             if tp < half_dead or tp >= Ts - half_dead:
-                v = -vmax if i > 0 else vmax          # both off: the diode carries it
+                # both off: the diode carries it, one drop past the rail it clamps to
+                v = (-vmax - diode_drop_v) if i > 0 else (vmax + diode_drop_v)
             elif tp < on_end:
                 v = vmax
             else:
@@ -81,6 +82,7 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
     t90 = next((p["t"] for p in trace if p["i"] >= 0.9 * i_ref), None)
     return {"bandwidth_hz": bandwidth_hz, "i_ref": i_ref, "fsw": fsw,
             "dead_time_s": dead, "substeps": substeps, "vmax": vmax,
+            "diode_drop_v": diode_drop_v,
             "current_mean_a": i_mean, "error_ma": 1000.0 * (i_mean - i_ref),
             "error_pct": 100.0 * (i_mean - i_ref) / i_ref if i_ref else 0.0,
             "ripple_pp_a": i_pp, "overshoot_pct": 100.0 * (peak - i_ref) / i_ref if i_ref else 0.0,
@@ -98,7 +100,7 @@ SPEEDS = (0.0, 200.0, 400.0, 480.0)
 
 
 def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.0,
-           dead_time_s=1e-6, t_end=0.006, substeps=200):
+           dead_time_s=1e-6, t_end=0.006, substeps=200, diode_drop_v=0.7):
     """Two sweeps: the reference at standstill, and the speed at the rated current."""
     small = []
     for ref in refs:
@@ -121,8 +123,27 @@ def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.
                       "ripple_pp_a": b["ripple_pp_a"],
                       "duty": (motor["R"] * refs[0] + motor["ke"] * wm + motor["vmax"])
                               / (2.0 * motor["vmax"])})
+    device = []
+    for ref in refs:
+        a = sim_switching(motor, bandwidth_hz, ref, fsw=fsw, dead_time_s=dead_time_s,
+                          t_end=t_end, substeps=substeps)
+        b = sim_switching(motor, bandwidth_hz, ref, fsw=fsw, dead_time_s=dead_time_s,
+                          t_end=t_end, substeps=substeps, diode_drop_v=diode_drop_v)
+        device.append({"i_ref": ref, "ideal_a": a["current_mean_a"], "drop_a": b["current_mean_a"],
+                       "change_ma": 1000.0 * (b["current_mean_a"] - a["current_mean_a"])})
+    for wm in speeds:
+        if wm <= 0.0:
+            continue
+        a = sim_switching(motor, bandwidth_hz, refs[0], fsw=fsw, wm=wm, t_end=t_end,
+                          substeps=substeps, dead_time_s=dead_time_s)
+        b = sim_switching(motor, bandwidth_hz, refs[0], fsw=fsw, wm=wm, t_end=t_end,
+                          substeps=substeps, dead_time_s=dead_time_s, diode_drop_v=diode_drop_v)
+        device.append({"i_ref": refs[0], "wm": wm, "rpm": wm * 60.0 / (2.0 * math.pi),
+                       "ideal_a": a["current_mean_a"], "drop_a": b["current_mean_a"],
+                       "change_ma": 1000.0 * (b["current_mean_a"] - a["current_mean_a"])})
     return {"motor": motor.get("label", motor.get("name")), "bandwidth_hz": bandwidth_hz,
             "fsw": fsw, "dead_time_s": dead_time_s, "i_ref": refs[0], "vmax": motor["vmax"],
+            "diode_drop_v": diode_drop_v, "device": device,
             "dead_time_volts": dead_time_s * fsw * 2.0 * motor["vmax"],
             "small": small, "speed": speed}
 
@@ -171,4 +192,25 @@ def to_markdown(rep):
             % (rep["i_ref"], free[-1]["rpm"] if free else 0.0,
                free[-1]["change_ma"] if free else 0.0, c["rpm"], c["duty"], c["dead_a"],
                c["clean_a"], c["change_ma"], clipped[-1]["rpm"]))
+    lines.append("")
+    lines.append("| reference | speed | ideal bridge | with a %.1f V diode drop | change |"
+                 % rep["diode_drop_v"])
+    lines.append("| --- | --- | --- | --- | --- |")
+    for r in rep["device"]:
+        speed = "%.0f rpm" % r["rpm"] if "rpm" in r else "standstill"
+        lines.append("| %.2f A | %s | %.3f A | %.3f A | %+.0f mA |"
+                     % (r["i_ref"], speed, r["ideal_a"], r["drop_a"], r["change_ma"]))
+    lines.append("")
+    dev = [r for r in rep["device"] if "rpm" not in r]
+    rail = [r for r in rep["device"] if "rpm" in r]
+    lines.append(
+        "Third table: the diode drop, which the model did not have. A real leg sits a diode drop past "
+        "the rail while a diode carries it; here that is %.1f V. It is worth %+.0f mA at %.2f A and "
+        "%+.0f mA at %.2f A, and %+.0f mA at the rail - small everywhere, because the drop only acts "
+        "during the dead interval, which is %.1f us of a %.0f us period. So the device is not what "
+        "limits this loop either: with headroom the integrator absorbs it like the dead time, and at "
+        "the rail it is a tenth of what the dead time costs there."
+        % (rep["diode_drop_v"], dev[0]["change_ma"], dev[0]["i_ref"], dev[-1]["change_ma"],
+           dev[-1]["i_ref"], rail[-1]["change_ma"], 1e6 * rep["dead_time_s"],
+           1e6 / rep["fsw"]))
     return "\n".join(lines)
