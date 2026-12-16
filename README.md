@@ -702,7 +702,15 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   no controller behind the id it reports, no saturation (L is a constant, and saturation is what
   limits real field weakening), and no thermal limit on holding id continuously.
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
-- **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay. Ripple, dead time, device drops and switching noise are not in it.
+- **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay.
+  Ripple, dead time, device drops and switching noise are not in it. Dead time is the one worth
+  explaining, because it looks cheap to add and is not: at the average-value level its effect is a
+  voltage that is short by `t_dead * fsw * vbus` in the direction opposing the current, and a PI
+  integrator absorbs a constant like that within a few periods. I tried it here (a `sign(i)` term in
+  the current step) and the loop held a 0.2 A reference to within 0.002 A with a full microsecond of
+  dead time, which is not what a real drive does. What a real drive does at small currents comes from
+  the switching cycle itself - the blanking, the diode drop during it, and the current crossing zero
+  inside a period - so it needs a switching-level model, not this one. Left out rather than faked.
 - **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
   with an assumed level, the filter is first order, and a delay can be put on the current the
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer
