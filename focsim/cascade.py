@@ -133,3 +133,65 @@ def speed_delay_markdown(rep):
                      rep["delay_steps"], rep["speed_period_ms"], rows[0]["speed_bandwidth_hz"],
                      rows[0]["cost_pct"], rows[-1]["speed_bandwidth_hz"], rows[-1]["cost_pct"]))
     return "\n".join(lines)
+
+#: current-measurement delays to visit, in whole control periods at 20 kHz
+CURRENT_DELAYS = (0, 1, 2, 3, 4)
+
+
+def current_delay_sweep(motor, delays=CURRENT_DELAYS, current_bandwidth_hz=1000.0,
+                        speed_bandwidth_hz=100.0, w_ref=300.0, i_max=10.0,
+                        load_torque_step=0.020, load_step_time=0.15, t_end=0.30):
+    """What a stale current measurement costs the cascade, in rise time and load dip.
+
+    ``sensing --feedback-delay-sweep`` prices the current loop on its own; this puts the same delay
+    into the loop the speed loop is wrapped around. The step has a load torque at ``load_step_time``
+    because a delay costs phase margin, and phase margin is what a disturbance rejection needs: the
+    rise time alone barely moves until the loop is close to losing it.
+    """
+    fsw = FSW_HZ
+    period_us = 1e6 / fsw
+    rows = []
+    for d in delays:
+        r = sim.sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=w_ref,
+                               i_max=i_max, load_torque_step=load_torque_step,
+                               load_step_time=load_step_time, t_end=t_end, fsw=fsw,
+                               current_feedback_delay_samples=d)
+        trace = r["trace"]
+        rise = next((p["t"] for p in trace if p["w"] >= 0.9 * w_ref), None)
+        after = [p["w"] for p in trace if p["t"] >= load_step_time]
+        dip = 100.0 * (w_ref - min(after)) / w_ref if after else None
+        rows.append({"current_delay_samples": d, "delay_us": d * period_us,
+                     "rise_s": rise, "dip_pct": dip, "final_w": trace[-1]["w"]})
+    return {"motor": motor.get("label", motor.get("name")), "rows": rows,
+            "control_period_us": period_us, "t_end": t_end,
+            "load_step_time": load_step_time,
+            "speed_bandwidth_hz": speed_bandwidth_hz,
+            "current_bandwidth_hz": current_bandwidth_hz}
+
+
+def current_delay_markdown(rep):
+    lines = ["| current-measurement delay | rise to 90% | dip on the load step | final speed |",
+             "| --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        unit = "period" if r["current_delay_samples"] == 1 else "periods"
+        rise = "never" if r["rise_s"] is None else "%.1f ms" % (1e3 * r["rise_s"])
+        lines.append("| %d %s (%.0f us) | %s | %.1f%% | %.1f rad/s |" % (
+            r["current_delay_samples"], unit, r["delay_us"], rise, r["dip_pct"], r["final_w"]))
+    lines.append("")
+    rows = rep["rows"]
+    flat = [r for r in rows if r["rise_s"] is not None and rows[0]["rise_s"] is not None
+            and abs(r["rise_s"] - rows[0]["rise_s"]) < 0.02 * rows[0]["rise_s"]]
+    first_bad = next((r for r in rows if r not in flat), rows[-1])
+    lines.append(
+        "Current loop %.0f Hz, speed loop %.0f Hz, %.0f us per control period, with a load step at "
+        "%.0f ms. Up to %d periods (%.0f us) of stale current changes nothing that shows: rise time "
+        "and load dip are the same as a fresh reading. At %d periods (%.0f us) the loop has lost "
+        "enough phase that the rise time goes to %.1f ms and the load dip to %.1f%%. The ten-to-one "
+        "bandwidth rule is what buys that tolerance, which is why the current loop's own table "
+        "degrades sooner than this one." % (
+            rep["current_bandwidth_hz"], rep["speed_bandwidth_hz"], rep["control_period_us"],
+            1e3 * rep["load_step_time"], first_bad["current_delay_samples"] - 1,
+            (first_bad["current_delay_samples"] - 1) * rep["control_period_us"],
+            first_bad["current_delay_samples"], first_bad["delay_us"],
+            1e3 * first_bad["rise_s"], first_bad["dip_pct"]))
+    return "\n".join(lines)

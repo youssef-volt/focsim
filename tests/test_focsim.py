@@ -661,6 +661,26 @@ _b = coupling.simulate(_mo, 1000.0, iq_ref=5.0, we_hz=7547.0, t_end=0.0001, deco
 check("a short run reports its own final state, not the last trace sample",
       abs(_a["id_final"] - _b["id_final"]) > 1.0, (_a["id_final"], _b["id_final"]))
 
+# the same stale current reading, one level up: the cascade tolerates two control periods and then
+# falls off a cliff, which is what a 10:1 bandwidth ratio buys
+_cas0 = sim.sim_speed_step(motor_mod.get("2207-drone"), 1000.0, 100.0, t_end=0.05)
+_cas0b = sim.sim_speed_step(motor_mod.get("2207-drone"), 1000.0, 100.0, t_end=0.05,
+                            current_feedback_delay_samples=0)
+check("no current-measurement delay leaves the cascade trace identical",
+      _cas0["trace"] == _cas0b["trace"])
+_rep_cas = cascade.current_delay_sweep(motor_mod.get("2207-drone"))
+_rows_cas = _rep_cas["rows"]
+check("two periods of stale current cost the cascade nothing measurable",
+      abs(_rows_cas[2]["rise_s"] - _rows_cas[0]["rise_s"]) < 0.05 * _rows_cas[0]["rise_s"]
+      and abs(_rows_cas[2]["dip_pct"] - _rows_cas[0]["dip_pct"]) < 0.2,
+      "%.4f vs %.4f s" % (_rows_cas[2]["rise_s"], _rows_cas[0]["rise_s"]))
+check("four periods of stale current break the speed loop",
+      _rows_cas[4]["rise_s"] is None or _rows_cas[4]["rise_s"] > 2 * _rows_cas[0]["rise_s"],
+      _rows_cas[4]["rise_s"])
+_cas_md = cascade.current_delay_markdown(_rep_cas)
+check("the README carries the cascade current-delay table verbatim", _cas_md in _readme,
+      "table missing from README" if _cas_md not in _readme else "")
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.

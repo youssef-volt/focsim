@@ -425,6 +425,35 @@ the two columns move together.
 This is why a 20 kHz loop at a 700 Hz bandwidth is not as conservative as 30:1 suggests. The delay
 budget is what gets spent, and the sensor is one of the places it goes.
 
+### The same delay, with the speed loop wrapped around it
+
+The current loop's own table is the worst case for that loop alone. In the cascade the inner loop is
+running ten times faster than the outer one, and a delay costs phase margin, which is what a
+disturbance has to spend. So the same stale reading, measured where the drive actually lives: a
+speed step to 300 rad/s with a load torque applied at 150 ms.
+
+```bash
+python3 -m focsim cascade --motor 2207-drone --current-delay-sweep
+```
+
+```
+| current-measurement delay | rise to 90% | dip on the load step | final speed |
+| --- | --- | --- | --- |
+| 0 periods (0 us) | 23.6 ms | 2.1% | 293.7 rad/s |
+| 1 period (50 us) | 23.5 ms | 2.1% | 293.7 rad/s |
+| 2 periods (100 us) | 23.4 ms | 2.1% | 293.7 rad/s |
+| 3 periods (150 us) | 59.5 ms | 9.3% | 273.5 rad/s |
+| 4 periods (200 us) | never | 90.6% | 38.4 rad/s |
+
+Current loop 1000 Hz, speed loop 100 Hz, 50 us per control period, with a load step at 150 ms. Up to 2 periods (100 us) of stale current changes nothing that shows: rise time and load dip are the same as a fresh reading. At 3 periods (150 us) the loop has lost enough phase that the rise time goes to 59.5 ms and the load dip to 9.3%. The ten-to-one bandwidth rule is what buys that tolerance, which is why the current loop's own table degrades sooner than this one.
+```
+
+Up to two control periods the cascade cannot tell. At three the rise time goes from 23.6 ms to
+59.5 ms and the load dip from 2.1% to 9.3%, and at four the loop never gets there: it settles at
+38 rad/s against a 300 rad/s reference. That is a cliff rather than a slope, which is what a phase
+margin near the limit looks like from the outside. The ten-to-one bandwidth ratio is what buys the
+tolerance, and it is why the current loop's own table degrades two periods earlier than this one.
+
 ### The same question for the speed loop
 
 The current loop models two control periods of transport delay. The speed loop modelled none, which
@@ -641,6 +670,7 @@ python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10
 # 8. what current-sense noise costs, and what the filter that hides it costs
 python3 -m focsim sensing --noise 0.3 --json > results/sensing.json
 python3 -m focsim sensing --motor 2207-drone --feedback-delay-sweep   # a current reading that is late
+python3 -m focsim cascade --motor 2207-drone --current-delay-sweep   # the same delay inside the speed loop
 
 # 9b. what the speed/current bandwidth ratio costs
 python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
@@ -653,7 +683,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 117 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 121 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -676,7 +706,9 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 - **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
   with an assumed level, the filter is first order, and a delay can be put on the current the
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer
-  loop reads (`speed_delay_steps`). All three are pure: quantisation, a real observer's own dynamics
+  loop reads (`speed_delay_steps`). The current delay is in both the single current loop and the
+  cascade (`cascade --current-delay-sweep` prices it where the speed loop has to live with it). All
+  three are pure: quantisation, a real observer's own dynamics
   and an encoder's interpolation are absent, so the real loop is still a little worse than this one.
   The delay is a transport delay on the measurement, not a model of how a particular sensor produces
   it.
