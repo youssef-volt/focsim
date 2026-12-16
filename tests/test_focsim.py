@@ -731,6 +731,31 @@ check("and the load dip does not move with it",
 check("the README carries the cascade noise table verbatim",
       cascade.noise_markdown(_rep_noise) in _readme)
 
+# --- a finite duty resolution: the bridge cannot apply the voltage the PI asked for
+_mo = motor_mod.get("2207-drone")
+_r_duty = sim.duty_sweep(_mo)
+_duty_rows = {r["duty_bits"]: r for r in _r_duty["rows"]}
+check("with no duty resolution the current loop still sits on the reference",
+      abs(_duty_rows[None]["current_ripple_a"]) < 1e-4
+      and abs(_duty_rows[None]["offset_ma"]) < 0.05,
+      "ripple %.2e, offset %+.2e mA" % (_duty_rows[None]["current_ripple_a"],
+                                        _duty_rows[None]["offset_ma"]))
+check("a coarser duty is more ripple and a bigger offset off the reference",
+      _duty_rows[8]["current_ripple_a"] > _duty_rows[12]["current_ripple_a"] > 0.0
+      and _duty_rows[6]["offset_ma"] > _duty_rows[8]["offset_ma"] > 0.0,
+      "ripple 12/8 bits %.4f/%.4f A, offset 8/6 bits %+.1f/%+.1f mA"
+      % (_duty_rows[12]["current_ripple_a"], _duty_rows[8]["current_ripple_a"],
+         _duty_rows[8]["offset_ma"], _duty_rows[6]["offset_ma"]))
+_duty_tr = sim.sim_current_step(_mo, 700.0, i_ref=5.0, t_end=0.002, duty_bits=8)
+_step = 2.0 * _mo["vmax"] / (2 ** 8)
+check("the voltage the winding sees is a duty count, not the PI's number",
+      all(abs(p["v"] / _step - round(p["v"] / _step)) < 1e-9 for p in _duty_tr["trace"])
+      and any(abs(p["v"]) > 0.0 for p in _duty_tr["trace"]),
+      "step %.4f V over %d samples" % (_step, len(_duty_tr["trace"])))
+
+check("the README carries the duty-resolution table verbatim",
+      sim.duty_markdown(_r_duty) in _readme)
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.

@@ -223,6 +223,7 @@ it fills up with speed:
 
 ```bash
 python3 -m focsim sensing --noise 0.3
+python3 -m focsim sensing --duty-sweep
 python3 -m focsim coupling --motor 5065-hub
 ```
 
@@ -507,6 +508,39 @@ share of a shorter period, so the two costs compound rather than adding up indep
 argument for the ten-to-one rule stated in time rather than in degrees: at 40 Hz the loop has 25 ms
 between decisions and does not care about 2; at 320 Hz it has 3 ms and does.
 
+### What a finite duty resolution costs
+
+Every loop above is designed with a continuous voltage: the PI asks for 3.47 V and the winding gets
+3.47 V. A bridge cannot do that. It writes an integer duty count, so the voltage it applies is a
+multiple of `2*vmax/2**bits` and the error the PI is trying to null is invisible to it until the
+error is worth one step. `sensing --duty-sweep` measures the two ways that shows up, ripple around
+the reference and a steady offset from it:
+
+```bash
+python3 -m focsim sensing --duty-sweep
+```
+
+```
+| duty resolution | voltage step | current ripple | offset from the reference |
+| --- | --- | --- | --- |
+| continuous | - | 0.0000 A | -0.0 mA |
+| 12 bits | 4.7 mV | 0.0044 A | -0.6 mA |
+| 10 bits | 18.9 mV | 0.0155 A | +0.5 mA |
+| 8 bits | 75.8 mV | 0.0592 A | +6.8 mA |
+| 6 bits | 303.1 mV | 0.0016 A | +50.3 mA |
+
+Current loop 700 Hz holding 5.0 A, driven by a bridge whose duty is an integer count. The ripple is small in absolute terms and it grows as the step grows - 0.0044 A at 12 bits, 0.0592 A at 8 - but the number that matters is the offset: +6.8 mA at 8 bits and +50.3 mA at 6, where the loop stops dithering and settles a whole step off the reference. The continuous column is the model the rest of this repo uses, and the only one with no offset at all.
+```
+
+Read the last row again: at 6 bits the ripple *falls* to 0.0016 A while the offset grows to 1% of
+the reference, because the loop has stopped dithering around it and settled into a slow oscillation
+one step wide. A coarse bridge does not show up as a noisy trace, it shows up as a current that is
+quietly not the one you asked for, which is the harder version to notice on a scope.
+
+Six bits is deliberately worse than anything on a modern drive; 10 to 12 bits is where a small
+inverter sits, and there the offset is under 1 mA on this plant. What the table is for is knowing
+which end of that range your loop is on before blaming the tuning for an offset the bridge owns.
+
 ## Field weakening above base speed
 
 The coupling section found the speed at which the bus runs out. Past that point the drive is
@@ -710,7 +744,7 @@ python3 -m focsim autotune --noise 0.05 --json > results/autotune.json
 python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off standstill, coupled fits
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 128 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 132 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -730,7 +764,9 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   limits real field weakening), and no thermal limit on holding id continuously.
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail.** The control period is modelled as a zero-order hold plus a transport delay.
-  Ripple, dead time, device drops and switching noise are not in it. Dead time is the one worth
+  The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is the resolution
+  of the bridge and not its switching: the ripple current inside a switching period, dead time,
+  device drops and switching noise are still absent. Dead time is the one worth
   explaining, because it looks cheap to add and is not: at the average-value level its effect is a
   voltage that is short by `t_dead * fsw * vbus` in the direction opposing the current, and a PI
   integrator absorbs a constant like that within a few periods. I tried it here (a `sign(i)` term in

@@ -59,7 +59,8 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
                      delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
-                     tracking_s=None, current_limit_a=None, feedback_delay_samples=0):
+                     tracking_s=None, current_limit_a=None, feedback_delay_samples=0,
+                     duty_bits=0):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -75,6 +76,10 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
     control periods old. A shunt sampled early in the period and converted afterwards, or an
     observer that reconstructs the current from previous samples, both hand the loop a stale number.
     Zero is the model as it was.
+
+    ``duty_bits`` is the inverter's resolution: the bridge can only write a duty as an integer
+    count, so the voltage it applies is a multiple of 2*vmax/2**bits and nothing in between. Zero
+    keeps the continuous voltage this module has always applied.
     """
     import random
     rng = random.Random(seed)
@@ -115,6 +120,11 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                 v_cmd = min(v_cmd, motor["R"] * current_limit_a + bemf)
             elif i_meas < -current_limit_a:
                 v_cmd = max(v_cmd, motor["R"] * -current_limit_a + bemf)
+        if duty_bits:
+            # the bridge writes a duty count, not a voltage: what the winding sees is the nearest
+            # step it can actually produce, however finely the PI asked for it
+            v_step = 2.0 * vmax / (2 ** int(duty_bits))
+            v_cmd = max(-vmax, min(vmax, round(v_cmd / v_step) * v_step))
         if vq:
             vq.append(v_cmd)
             v = vq.pop(0)
@@ -130,8 +140,61 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
     return {"bandwidth_hz": bandwidth_hz, "Kp": Kp, "Ki": Ki, "i_ref": i_ref,
             "anti_windup": anti_windup, "fsw": fsw, "vmax": vmax,
             "delay_samples": delay_samples, "noise_a": noise_a, "filter_hz": filter_hz,
+            "duty_bits": duty_bits,
             "current_limit_a": current_limit_a, "feedback_delay_samples": feedback_delay_samples,
             "trace": trace}
+
+
+#: duty resolutions to visit, in bits; None is the continuous voltage the rest of the module uses
+DUTY_CASES = (None, 12, 10, 8, 6)
+
+
+def duty_sweep(motor, bandwidth_hz=700.0, cases=DUTY_CASES, i_ref=5.0, t_end=0.006,
+               fsw=20000.0, seed=0):
+    """What a finite duty resolution costs a current loop designed as if it had none.
+
+    Every loop in this repo is designed with a continuous voltage: the PI asks for 3.47 V and the
+    winding gets 3.47 V. A bridge cannot do that. It writes an integer duty count, so the voltage
+    it applies is a multiple of 2*vmax/2**bits, and the error the PI is trying to null is invisible
+    to it until it is worth one step. This measures the two ways that shows up: ripple around the
+    reference, and a steady offset from it.
+    """
+    rows = []
+    for bits in cases:
+        r = sim_current_step(motor, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                             duty_bits=bits or 0, seed=seed)
+        tr = r["trace"]
+        tail = tr[int(0.75 * len(tr)):] or tr
+        i_mean = sum(p["i"] for p in tail) / len(tail)
+        rip = (sum((p["i"] - i_mean) ** 2 for p in tail) / len(tail)) ** 0.5
+        rows.append({"duty_bits": bits,
+                     "step_mv": 0.0 if not bits else 1000.0 * 2.0 * motor["vmax"] / (2 ** bits),
+                     "current_mean_a": i_mean, "current_ripple_a": rip,
+                     "offset_ma": 1000.0 * (i_mean - i_ref)})
+    return {"motor": motor.get("label", motor.get("name")), "bandwidth_hz": bandwidth_hz,
+            "i_ref": i_ref, "rows": rows}
+
+
+def duty_markdown(rep):
+    lines = ["| duty resolution | voltage step | current ripple | offset from the reference |",
+             "| --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        bits = "continuous" if not r["duty_bits"] else "%d bits" % r["duty_bits"]
+        step = "-" if not r["duty_bits"] else "%.1f mV" % r["step_mv"]
+        lines.append("| %s | %s | %.4f A | %+.1f mA |" % (bits, step, r["current_ripple_a"],
+                                                          r["offset_ma"]))
+    rows = {r["duty_bits"]: r for r in rep["rows"]}
+    lines.append("")
+    lines.append(
+        "Current loop %.0f Hz holding %.1f A, driven by a bridge whose duty is an integer count. "
+        "The ripple is small in absolute terms and it grows as the step grows - %.4f A at 12 bits, "
+        "%.4f A at 8 - but the number that matters is the offset: %+.1f mA at 8 bits and %+.1f mA "
+        "at 6, where the loop stops dithering and settles a whole step off the reference. The "
+        "continuous column is the model the rest of this repo uses, and the only one with no offset "
+        "at all."
+        % (rep["bandwidth_hz"], rep["i_ref"], rows[12]["current_ripple_a"],
+           rows[8]["current_ripple_a"], rows[8]["offset_ma"], rows[6]["offset_ma"]))
+    return "\n".join(lines)
 
 
 def sim_speed_step(motor, current_bandwidth_hz, speed_bandwidth_hz, w_ref=100.0,
