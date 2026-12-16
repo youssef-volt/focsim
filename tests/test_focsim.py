@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim
+from focsim import autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching
 
 fails = []
 
@@ -804,6 +804,24 @@ check("a sagged bus costs the rise time first and the reference after that",
          _bs["rows"][-1]["settled_a"], _bs["rows"][-1]["bus_v"]))
 check("and the README carries both bus tables verbatim",
       sim.requirement_markdown(_need_rows) in _readme and sim.bus_markdown(_bs) in _readme)
+
+# --- the switching cycle itself: the duty, the dead time, and small currents
+_sw = switching.report(motor_mod.get("servo-small"))
+_sw_small = {round(r["i_ref"], 2): r for r in _sw["small"]}
+_sw_speed = {round(r["rpm"]): r for r in _sw["speed"]}
+check("with volts to spare the closed loop absorbs the dead time",
+      abs(_sw_small[5.0]["change_ma"]) < 20.0 and abs(_sw_small[0.05]["change_ma"]) < 20.0,
+      "%+.0f mA at 5 A, %+.0f mA at 0.05 A" % (_sw_small[5.0]["change_ma"],
+                                               _sw_small[0.05]["change_ma"]))
+check("at a small reference the ripple is bigger than the reference itself",
+      _sw_small[0.2]["ripple_pp_a"] > 0.2 and abs(_sw_small[0.2]["dead_a"]) > 0.1,
+      "ripple %.2f A, settled %.3f A on 0.2 A" % (_sw_small[0.2]["ripple_pp_a"],
+                                                   _sw_small[0.2]["dead_a"]))
+check("and once the duty is past the rail the same dead time costs hundreds of mA",
+      _sw_speed[3820]["duty"] > 1.0 and _sw_speed[3820]["change_ma"] < -200.0,
+      "duty %.2f, %+.0f mA" % (_sw_speed[3820]["duty"], _sw_speed[3820]["change_ma"]))
+check("the README carries the switching tables verbatim",
+      switching.to_markdown(_sw) in _readme)
 
 # --- every image in this README has to have a command that writes it
 _builders = {

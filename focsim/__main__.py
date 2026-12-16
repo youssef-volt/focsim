@@ -11,7 +11,7 @@ import argparse
 import json
 import os
 
-from . import autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim
+from . import autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -618,6 +618,18 @@ def cmd_sensing(args):
     return rep
 
 
+def cmd_switching(args):
+    """The switching cycle: the duty, the dead time, and the current crossing zero."""
+    mo = motor_mod.get(args.motor)
+    rep = switching.report(mo, args.bandwidth, fsw=args.fsw, dead_time_s=args.dead_time,
+                           substeps=args.substeps, t_end=args.t_end)
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print(switching.to_markdown(rep))
+    return rep
+
+
 def cmd_bus(args):
     """Whether the bus has the volts the design assumed, per motor and then measured."""
     rows = []
@@ -726,6 +738,16 @@ def build_parser():
                     help="measure what a wrong bus voltage does to the R and L the fit reads back")
     at.add_argument("--json", action="store_true")
     at.set_defaults(func=cmd_autotune)
+
+    sw = sub.add_parser("switching", help="the duty cycle itself, the dead time in it, and small currents")
+    sw.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
+    sw.add_argument("--bandwidth", type=float, default=700.0, help="design bandwidth, Hz")
+    sw.add_argument("--fsw", type=float, default=20000.0, help="switching frequency, Hz")
+    sw.add_argument("--dead-time", type=float, default=1e-6, help="dead time per edge, s")
+    sw.add_argument("--substeps", type=int, default=200, help="integration steps per switching period")
+    sw.add_argument("--t-end", type=float, default=0.006)
+    sw.add_argument("--json", action="store_true")
+    sw.set_defaults(func=cmd_switching)
 
     bu = sub.add_parser("bus", help="whether the bus has the volts the loop design assumed")
     bu.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))

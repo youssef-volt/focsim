@@ -645,6 +645,39 @@ goes through the recording, the residuals are small, and the only symptom is tha
 the inductance are both 5% off in the same direction. It shows up later, as a current loop designed
 for a winding that does not exist.
 
+### What the switching cycle does that the average model cannot
+
+Every model above applies the voltage the PI asked for. A leg cannot: it is on for a fraction of the
+period, and around every transition both switches are off for the dead time, during which the current
+freewheels through a diode and the leg sits at the rail the current is flowing away from. At the
+average-value level that is a constant voltage error, and the Limits section says the integrator
+absorbs it - which was an argument, not a measurement. `focsim switching` integrates the period
+itself at a fine step and puts the dead time where it belongs:
+
+```bash
+python3 -m focsim switching --motor servo-small
+```
+
+```
+| reference | settles without dead time | with 1.0 us | change | ripple |
+| --- | --- | --- | --- | --- |
+| 5.00 A | 4.933 A | 4.936 A | +4 mA | 0.47 A |
+| 1.00 A | 0.706 A | 0.720 A | +14 mA | 0.71 A |
+| 0.20 A | -0.135 A | -0.128 A | +7 mA | 0.70 A |
+| 0.05 A | -0.274 A | -0.268 A | +6 mA | 0.70 A |
+
+| speed | back-EMF | duty | settles without dead time | with 1.0 us | change | ripple |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 rpm | 0.00 V | 0.79 | 4.933 A | 4.936 A | +4 mA | 0.47 A |
+| 1910 rpm | 2.40 V | 0.96 | 4.997 A | 4.998 A | +1 mA | 0.13 A |
+| 3820 rpm | 4.80 V | 1.14 | 2.660 A | 2.400 A | -260 mA | 0.04 A |
+| 4584 rpm | 5.76 V | 1.20 | 1.460 A | 1.200 A | -260 mA | 0.04 A |
+
+First table: 700 Hz current loop at standstill, 1.0 us of dead time worth 0.28 V against 13.86 V of rail. It moves the settled current by +4 mA at the rating and +6 mA at 0.05 A - nothing - because the loop has volts to spare and the integrator absorbs a constant voltage error within a few periods. That is what the average-value model said it would do, and at this operating point it was right. What the small references show is not dead time at all: the switching ripple is 0.70 A peak to peak, so a 0.20 A reference is inside its own ripple and the loop cannot hold it, whatever the dead time is doing.
+
+Second table: the same 5.0 A reference at speed. Up to 1910 rpm the loop still has headroom and the dead time is absorbed as before (+1 mA). From 3820 rpm the voltage the reference needs is past the rail - duty would have to be 1.14 - so the command sits at the limit, the integrator can no longer absorb anything, and the same dead time shows up directly: 2.400 A against 2.660 A, -260 mA, at 4584 rpm. The dead time did not change; what changed is whether the loop had the volts to compensate it.
+```
+
 ## Field weakening above base speed
 
 The coupling section found the speed at which the bus runs out. Past that point the drive is
@@ -852,8 +885,11 @@ python3 -m focsim autotune --we-hz 0 200 700    # first-order refuses off stands
 # 9b. whether the bus has the volts the loop design assumed
 python3 -m focsim bus
 
+# 9c. the switching cycle itself, and what the dead time costs where the rail is reached
+python3 -m focsim switching --motor servo-small
+
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 143 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 147 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -879,11 +915,15 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   Dead time, device drops and switching noise are still absent. Dead time is the one worth
   explaining, because it looks cheap to add and is not: at the average-value level its effect is a
   voltage that is short by `t_dead * fsw * vbus` in the direction opposing the current, and a PI
-  integrator absorbs a constant like that within a few periods. I tried it here (a `sign(i)` term in
-  the current step) and the loop held a 0.2 A reference to within 0.002 A with a full microsecond of
-  dead time, which is not what a real drive does. What a real drive does at small currents comes from
-  the switching cycle itself - the blanking, the diode drop during it, and the current crossing zero
-  inside a period - so it needs a switching-level model, not this one. Left out rather than faked.
+  integrator absorbs a constant like that within a few periods. A `sign(i)` term in the
+  current step held a 0.2 A reference to within 0.002 A with a full microsecond of dead time, and the
+  switching-level model (`focsim switching`, `focsim/switching.py`) says why that is right and still
+  misleading: with volts to spare the integrator absorbs the dead-time error within a few periods
+  (+4 mA on a 5 A reference), and the moment the duty pins at the rail it cannot, so the same
+  microsecond costs 260 mA. The small-current behaviour is not dead time at all: at 20 kHz this
+  winding's ripple is 0.70 A peak to peak, so a 0.20 A reference sits inside its own ripple and no
+  loop holds it. Still absent from the switching model are the diode drop and the blanking, which is
+  where a real drive's crossover distortion comes from.
 - **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
   with an assumed level, the filter is first order, and a delay can be put on the current the
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer
@@ -935,6 +975,7 @@ focsim/metrics.py       rise time, overshoot, settling, load dip
 focsim/sensing.py       current-sense noise, the filter that pays for it, and a late reading
 focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations
 focsim/autotune.py      R and L from a recorded voltage step, and the design that comes out of it
+focsim/switching.py     the switching period itself: the duty, the dead time, the current near zero
 focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening, autotune, cascade
 tests/test_focsim.py    runs without pytest
 tools/make_figures.py   rebuilds every README figure from results/
