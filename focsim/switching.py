@@ -12,18 +12,34 @@ answer at 50 mA is not the answer at 5 A. The motor is the same first-order R-L 
 constant back-EMF, the bridge is ideal apart from the dead time, and the diode drop is not modelled.
 """
 import math
+import textwrap
 
 from . import loops
 
 
 def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_end=0.006,
-                  substeps=200, wm=0.0, vmax=None, diode_drop_v=0.0):
+                  substeps=200, wm=0.0, vmax=None, diode_drop_v=0.0,
+                  diode_blocks_reverse=True, sample_phase=0.5):
     """One switching period at a time, with the dead time in the transitions.
 
     ``dead_time_s`` is split evenly between the two edges of the period, so a period is: dead, upper
     switch on for the duty, lower switch on, dead. During a dead interval the voltage is the rail the
     current is flowing away from - the diode that carries it clamps the leg there - which is what
     makes the dead time oppose the current rather than merely shorten the on-time.
+
+    ``sample_phase`` is where in the on-time the current is measured, as a fraction of the on
+    interval: 0.5 is the middle, which is the textbook place because it sits at the mean of a
+    triangular ripple. A drive that samples at the counter zero instead measures at 0.0, and one
+    that samples just before the edge measures near 1.0; the loop closes on whatever it measured, so
+    the phase is a bias the loop cannot see.
+
+    ``diode_blocks_reverse`` is the diode's one-way conduction: while both switches are off, the
+    current freewheels through a diode until it reaches zero and then stops, because the diode that
+    was carrying it cannot conduct the other way and the leg floats. Without it the freewheel
+    interval keeps integrating through zero and the model lets a small reference settle at a
+    negative current the hardware could not produce. It is on by default; turning it off reproduces
+    the earlier model. The limit of the clamp is that it assumes the back-EMF is below the rail,
+    which is where this motor operates: past that the real leg would conduct the other way.
     """
     Ts = 1.0 / fsw
     dt = Ts / substeps
@@ -55,18 +71,26 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
         on_start = half_dead
         on_end = half_dead + duty * (Ts - dead)
         i_mid = i
+        sample_t = on_start + sample_phase * (on_end - on_start)
+        sample_next = True
         for k in range(substeps):
             tp = k * dt
-            if k == substeps // 2:
+            if sample_next and tp >= sample_t:
                 i_mid = i
-            if tp < half_dead or tp >= Ts - half_dead:
+                sample_next = False
+            freewheel = tp < half_dead or tp >= Ts - half_dead
+            if freewheel:
                 # both off: the diode carries it, one drop past the rail it clamps to
                 v = (-vmax - diode_drop_v) if i > 0 else (vmax + diode_drop_v)
             elif tp < on_end:
                 v = vmax
             else:
                 v = -vmax
-            i += (v - motor["R"] * i - bemf) / motor["L"] * dt
+            i_next = i + (v - motor["R"] * i - bemf) / motor["L"] * dt
+            if freewheel and diode_blocks_reverse and i * i_next < 0.0:
+                # the diode that was carrying the current stops at zero and the leg floats
+                i_next = 0.0
+            i = i_next
             t += dt
             if period >= settle_from:
                 i_sum += i
@@ -81,6 +105,7 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
     t10 = next((p["t"] for p in trace if p["i"] >= 0.1 * i_ref), None)
     t90 = next((p["t"] for p in trace if p["i"] >= 0.9 * i_ref), None)
     return {"bandwidth_hz": bandwidth_hz, "i_ref": i_ref, "fsw": fsw,
+            "diode_blocks_reverse": diode_blocks_reverse, "sample_phase": sample_phase,
             "dead_time_s": dead, "substeps": substeps, "vmax": vmax,
             "diode_drop_v": diode_drop_v,
             "current_mean_a": i_mean, "error_ma": 1000.0 * (i_mean - i_ref),
@@ -97,6 +122,8 @@ REFERENCES = (5.0, 1.0, 0.2, 0.05)
 DEAD_TIMES = (0.0, 1e-6)
 #: mechanical speeds to visit at the rated current, rad/s
 SPEEDS = (0.0, 200.0, 400.0, 480.0)
+#: where in the on-time the current is measured, as a fraction of the on interval
+SAMPLE_PHASES = (0.0, 0.25, 0.5, 0.75, 1.0)
 
 
 def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.0,
@@ -141,11 +168,34 @@ def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.
         device.append({"i_ref": refs[0], "wm": wm, "rpm": wm * 60.0 / (2.0 * math.pi),
                        "ideal_a": a["current_mean_a"], "drop_a": b["current_mean_a"],
                        "change_ma": 1000.0 * (b["current_mean_a"] - a["current_mean_a"])})
+    sample = []
+    for ref in refs:
+        for ph in SAMPLE_PHASES:
+            r = sim_switching(motor, bandwidth_hz, ref, fsw=fsw, dead_time_s=dead_time_s,
+                              t_end=t_end, substeps=substeps, sample_phase=ph)
+            sample.append({"i_ref": ref, "phase": ph, "settled_a": r["current_mean_a"],
+                           "error_ma": 1000.0 * (r["current_mean_a"] - ref),
+                           "ripple_pp_a": r["ripple_pp_a"]})
+    reverse = []
+    for ref in refs:
+        a = sim_switching(motor, bandwidth_hz, ref, fsw=fsw, dead_time_s=dead_time_s,
+                          t_end=t_end, substeps=substeps, diode_blocks_reverse=False)
+        b = sim_switching(motor, bandwidth_hz, ref, fsw=fsw, dead_time_s=dead_time_s,
+                          t_end=t_end, substeps=substeps)
+        reverse.append({"i_ref": ref, "free_a": a["current_mean_a"], "blocked_a": b["current_mean_a"],
+                        "change_ma": 1000.0 * (b["current_mean_a"] - a["current_mean_a"])})
     return {"motor": motor.get("label", motor.get("name")), "bandwidth_hz": bandwidth_hz,
+            "sample_phase": 0.5, "reverse": reverse, "sample": sample,
             "fsw": fsw, "dead_time_s": dead_time_s, "i_ref": refs[0], "vmax": motor["vmax"],
             "diode_drop_v": diode_drop_v, "device": device,
             "dead_time_volts": dead_time_s * fsw * 2.0 * motor["vmax"],
             "small": small, "speed": speed}
+
+
+def _signed_ma(v):
+    """A change of zero is "0 mA", not "-0 mA"."""
+    text = "%+.0f" % v
+    return "0" if text in ("+0", "-0") else text
 
 
 def to_markdown(rep):
@@ -153,21 +203,22 @@ def to_markdown(rep):
              % (1e6 * rep["dead_time_s"]),
              "| --- | --- | --- | --- | --- |"]
     for r in rep["small"]:
-        lines.append("| %.2f A | %.3f A | %.3f A | %+.0f mA | %.2f A |"
-                     % (r["i_ref"], r["clean_a"], r["dead_a"], r["change_ma"], r["ripple_pp_a"]))
+        lines.append("| %.2f A | %.3f A | %.3f A | %s mA | %.2f A |"
+                     % (r["i_ref"], r["clean_a"], r["dead_a"], _signed_ma(r["change_ma"]),
+                        r["ripple_pp_a"]))
     lines.append("")
     lines.append("| speed | back-EMF | duty | settles without dead time | with %.1f us | change | "
                  "ripple |" % (1e6 * rep["dead_time_s"]))
     lines.append("| --- | --- | --- | --- | --- | --- | --- |")
     for r in rep["speed"]:
-        lines.append("| %.0f rpm | %.2f V | %.2f | %.3f A | %.3f A | %+.0f mA | %.2f A |"
+        lines.append("| %.0f rpm | %.2f V | %.2f | %.3f A | %.3f A | %s mA | %.2f A |"
                      % (r["rpm"], r["bemf_v"], r["duty"], r["clean_a"], r["dead_a"],
-                        r["change_ma"], r["ripple_pp_a"]))
+                        _signed_ma(r["change_ma"]), r["ripple_pp_a"]))
     worst_small = max(rep["small"], key=lambda r: abs(r["change_ma"]))
     clipped = [r for r in rep["speed"] if r["duty"] > 1.0]
     free = [r for r in rep["speed"] if r["duty"] <= 1.0]
     lines.append("")
-    lines.append(
+    lines.append(textwrap.fill(
         "First table: %.0f Hz current loop at standstill, %.1f us of dead time worth %.2f V against "
         "%.2f V of rail. It moves the settled current by %+.0f mA at the rating and %+.0f mA at "
         "%.2f A - nothing - because the loop has volts to spare and the integrator absorbs a "
@@ -178,11 +229,11 @@ def to_markdown(rep):
         % (rep["bandwidth_hz"], 1e6 * rep["dead_time_s"], rep["dead_time_volts"],
            2.0 * rep["vmax"],
            rep["small"][0]["change_ma"], rep["small"][-1]["change_ma"], rep["small"][-1]["i_ref"],
-           rep["small"][-1]["ripple_pp_a"]))
+           rep["small"][-1]["ripple_pp_a"]), width=92))
     lines.append("")
     if clipped:
         c = clipped[0]
-        lines.append(
+        lines.append(textwrap.fill(
             "Second table: the same %.1f A reference at speed. Up to %.0f rpm the loop still has "
             "headroom and the dead time is absorbed as before (%+.0f mA). From %.0f rpm the voltage "
             "the reference needs is past the rail - duty would have to be %.2f - so the command sits "
@@ -191,19 +242,19 @@ def to_markdown(rep):
             "change; what changed is whether the loop had the volts to compensate it."
             % (rep["i_ref"], free[-1]["rpm"] if free else 0.0,
                free[-1]["change_ma"] if free else 0.0, c["rpm"], c["duty"], c["dead_a"],
-               c["clean_a"], c["change_ma"], clipped[-1]["rpm"]))
+               c["clean_a"], c["change_ma"], clipped[-1]["rpm"]), width=92))
     lines.append("")
     lines.append("| reference | speed | ideal bridge | with a %.1f V diode drop | change |"
                  % rep["diode_drop_v"])
     lines.append("| --- | --- | --- | --- | --- |")
     for r in rep["device"]:
         speed = "%.0f rpm" % r["rpm"] if "rpm" in r else "standstill"
-        lines.append("| %.2f A | %s | %.3f A | %.3f A | %+.0f mA |"
-                     % (r["i_ref"], speed, r["ideal_a"], r["drop_a"], r["change_ma"]))
+        lines.append("| %.2f A | %s | %.3f A | %.3f A | %s mA |"
+                     % (r["i_ref"], speed, r["ideal_a"], r["drop_a"], _signed_ma(r["change_ma"])))
     lines.append("")
     dev = [r for r in rep["device"] if "rpm" not in r]
     rail = [r for r in rep["device"] if "rpm" in r]
-    lines.append(
+    lines.append(textwrap.fill(
         "Third table: the diode drop, which the model did not have. A real leg sits a diode drop past "
         "the rail while a diode carries it; here that is %.1f V. It is worth %+.0f mA at %.2f A and "
         "%+.0f mA at %.2f A, and %+.0f mA at the rail - small everywhere, because the drop only acts "
@@ -212,5 +263,50 @@ def to_markdown(rep):
         "the rail it is a tenth of what the dead time costs there."
         % (rep["diode_drop_v"], dev[0]["change_ma"], dev[0]["i_ref"], dev[-1]["change_ma"],
            dev[-1]["i_ref"], rail[-1]["change_ma"], 1e6 * rep["dead_time_s"],
-           1e6 / rep["fsw"]))
+           1e6 / rep["fsw"]), width=92))
+    lines.append("")
+    lines.append("| reference | %s |" % " | ".join("phase %.2f" % p for p in SAMPLE_PHASES))
+    lines.append("| --- | %s |" % " | ".join("---" for _ in SAMPLE_PHASES))
+    for ref in sorted({r["i_ref"] for r in rep["sample"]}, reverse=True):
+        row = [r for r in rep["sample"] if r["i_ref"] == ref]
+        lines.append("| %.2f A | %s |" % (ref, " | ".join("%.3f A" % r["settled_a"] for r in row)))
+    top = [r for r in rep["sample"] if r["i_ref"] == rep["i_ref"]]
+    mid = [r for r in top if r["phase"] == 0.0][0]
+    last = [r for r in top if r["phase"] == 1.0][0]
+    centre = [r for r in top if r["phase"] == 0.5][0]
+    low = min(r["i_ref"] for r in rep["sample"])
+    low_row = [r for r in rep["sample"] if r["i_ref"] == low]
+    low_start = [r for r in low_row if r["phase"] == 0.0][0]
+    low_end = [r for r in low_row if r["phase"] == 1.0][0]
+    lines.append("")
+    lines.append(textwrap.fill(
+        "Fourth table: where in the on-time the current is measured, which the loop cannot see. The "
+        "ripple is a triangle, so its mean is at the middle of the on interval and a sample there is "
+        "the honest one: %.3f A for a %.2f A reference, %+.0f mA. Sample at the start of the on "
+        "interval - where a drive that reads the counter zero lands - and the same loop settles at "
+        "%.3f A, %+.0f mA; at the end, %.3f A, %+.0f mA. The bias is about half the ripple and it "
+        "changes sign, so it is not a gain error a tuning exercise could remove. At %.2f A the two "
+        "ends of the interval are %.3f A and %.3f A, which is the whole reference and then some: the "
+        "measurement instant decides whether that reference is held at all."
+        % (centre["settled_a"], rep["i_ref"], centre["error_ma"], mid["settled_a"], mid["error_ma"],
+           last["settled_a"], last["error_ma"], low, low_start["settled_a"],
+           low_end["settled_a"]), width=92))
+    lines.append("")
+    lines.append("| reference | current free to reverse | diode stops it at zero | change |")
+    lines.append("| --- | --- | --- | --- |")
+    for r in rep["reverse"]:
+        lines.append("| %.2f A | %.3f A | %.3f A | %s mA |"
+                     % (r["i_ref"], r["free_a"], r["blocked_a"], _signed_ma(r["change_ma"])))
+    rev = rep["reverse"]
+    worst = max(rev, key=lambda r: abs(r["change_ma"]))
+    lines.append("")
+    lines.append(textwrap.fill(
+        "Fifth table: the diode's one-way conduction. While both switches are off the current "
+        "freewheels until it reaches zero and then stops, because the diode carrying it cannot "
+        "conduct the other way. It is worth %+.0f mA at %.2f A and no more than %+.0f mA anywhere in "
+        "the sweep: the freewheel window is %.1f us of a %.0f us period, and a current that crosses "
+        "zero inside it has the rest of the on-time to be driven back. So the device is not the "
+        "reason a small reference cannot be held either; the measurement instant and the ripple are."
+        % (rev[0]["change_ma"], rev[0]["i_ref"], worst["change_ma"],
+           1e6 * rep["dead_time_s"], 1e6 / rep["fsw"]), width=92))
     return "\n".join(lines)

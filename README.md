@@ -653,7 +653,9 @@ freewheels through a diode and the leg sits at the rail the current is flowing a
 average-value level that is a constant voltage error, and the Limits section says the integrator
 absorbs it - which was an argument, not a measurement. `focsim switching` integrates the period
 itself at a fine step and puts the dead time where it belongs, with the diode's own forward drop in
-the interval where a diode is what carries the current:
+the interval where a diode is what carries the current, and with the two things that decide whether a
+small reference can be held at all - where in the period the current is measured, and the diode
+stopping the current at zero instead of letting it reverse:
 
 ```bash
 python3 -m focsim switching --motor servo-small
@@ -662,33 +664,79 @@ python3 -m focsim switching --motor servo-small
 ```
 | reference | settles without dead time | with 1.0 us | change | ripple |
 | --- | --- | --- | --- | --- |
-| 5.00 A | 4.933 A | 4.936 A | +4 mA | 0.47 A |
-| 1.00 A | 0.706 A | 0.720 A | +14 mA | 0.71 A |
-| 0.20 A | -0.135 A | -0.128 A | +7 mA | 0.70 A |
-| 0.05 A | -0.274 A | -0.268 A | +6 mA | 0.70 A |
+| 5.00 A | 4.996 A | 4.996 A | 0 mA | 0.48 A |
+| 1.00 A | 0.992 A | 0.992 A | 0 mA | 0.71 A |
+| 0.20 A | 0.192 A | 0.180 A | -13 mA | 0.71 A |
+| 0.05 A | 0.041 A | 0.031 A | -10 mA | 0.71 A |
 
 | speed | back-EMF | duty | settles without dead time | with 1.0 us | change | ripple |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0 rpm | 0.00 V | 0.79 | 4.933 A | 4.936 A | +4 mA | 0.47 A |
-| 1910 rpm | 2.40 V | 0.96 | 4.997 A | 4.998 A | +1 mA | 0.13 A |
+| 0 rpm | 0.00 V | 0.79 | 4.996 A | 4.996 A | 0 mA | 0.48 A |
+| 1910 rpm | 2.40 V | 0.96 | 4.999 A | 4.999 A | 0 mA | 0.13 A |
 | 3820 rpm | 4.80 V | 1.14 | 2.660 A | 2.400 A | -260 mA | 0.04 A |
 | 4584 rpm | 5.76 V | 1.20 | 1.460 A | 1.200 A | -260 mA | 0.04 A |
 
-First table: 700 Hz current loop at standstill, 1.0 us of dead time worth 0.28 V against 13.86 V of rail. It moves the settled current by +4 mA at the rating and +6 mA at 0.05 A - nothing - because the loop has volts to spare and the integrator absorbs a constant voltage error within a few periods. That is what the average-value model said it would do, and at this operating point it was right. What the small references show is not dead time at all: the switching ripple is 0.70 A peak to peak, so a 0.20 A reference is inside its own ripple and the loop cannot hold it, whatever the dead time is doing.
+First table: 700 Hz current loop at standstill, 1.0 us of dead time worth 0.28 V against
+13.86 V of rail. It moves the settled current by -0 mA at the rating and -10 mA at 0.05 A -
+nothing - because the loop has volts to spare and the integrator absorbs a constant voltage
+error within a few periods. That is what the average-value model said it would do, and at
+this operating point it was right. What the small references show is not dead time at all:
+the switching ripple is 0.71 A peak to peak, so a 0.20 A reference is inside its own ripple
+and the loop cannot hold it, whatever the dead time is doing.
 
-Second table: the same 5.0 A reference at speed. Up to 1910 rpm the loop still has headroom and the dead time is absorbed as before (+1 mA). From 3820 rpm the voltage the reference needs is past the rail - duty would have to be 1.14 - so the command sits at the limit, the integrator can no longer absorb anything, and the same dead time shows up directly: 2.400 A against 2.660 A, -260 mA, at 4584 rpm. The dead time did not change; what changed is whether the loop had the volts to compensate it.
+Second table: the same 5.0 A reference at speed. Up to 1910 rpm the loop still has headroom
+and the dead time is absorbed as before (+0 mA). From 3820 rpm the voltage the reference
+needs is past the rail - duty would have to be 1.14 - so the command sits at the limit, the
+integrator can no longer absorb anything, and the same dead time shows up directly: 2.400 A
+against 2.660 A, -260 mA, at 4584 rpm. The dead time did not change; what changed is whether
+the loop had the volts to compensate it.
 
 | reference | speed | ideal bridge | with a 0.7 V diode drop | change |
 | --- | --- | --- | --- | --- |
-| 5.00 A | standstill | 4.936 A | 4.940 A | +3 mA |
-| 1.00 A | standstill | 0.720 A | 0.721 A | +2 mA |
-| 0.20 A | standstill | -0.128 A | -0.128 A | +1 mA |
-| 0.05 A | standstill | -0.268 A | -0.267 A | +1 mA |
-| 5.00 A | 1910 rpm | 4.998 A | 4.999 A | +1 mA |
+| 5.00 A | standstill | 4.996 A | 4.996 A | 0 mA |
+| 1.00 A | standstill | 0.992 A | 0.993 A | +1 mA |
+| 0.20 A | standstill | 0.180 A | 0.179 A | 0 mA |
+| 0.05 A | standstill | 0.031 A | 0.030 A | -1 mA |
+| 5.00 A | 1910 rpm | 4.999 A | 4.999 A | 0 mA |
 | 5.00 A | 3820 rpm | 2.400 A | 2.387 A | -13 mA |
 | 5.00 A | 4584 rpm | 1.200 A | 1.187 A | -13 mA |
 
-Third table: the diode drop, which the model did not have. A real leg sits a diode drop past the rail while a diode carries it; here that is 0.7 V. It is worth +3 mA at 5.00 A and +1 mA at 0.05 A, and -13 mA at the rail - small everywhere, because the drop only acts during the dead interval, which is 1.0 us of a 50 us period. So the device is not what limits this loop either: with headroom the integrator absorbs it like the dead time, and at the rail it is a tenth of what the dead time costs there.
+Third table: the diode drop, which the model did not have. A real leg sits a diode drop past
+the rail while a diode carries it; here that is 0.7 V. It is worth -0 mA at 5.00 A and -1 mA
+at 0.05 A, and -13 mA at the rail - small everywhere, because the drop only acts during the
+dead interval, which is 1.0 us of a 50 us period. So the device is not what limits this loop
+either: with headroom the integrator absorbs it like the dead time, and at the rail it is a
+tenth of what the dead time costs there.
+
+| reference | phase 0.00 | phase 0.25 | phase 0.50 | phase 0.75 | phase 1.00 |
+| --- | --- | --- | --- | --- | --- |
+| 5.00 A | 5.224 A | 5.110 A | 4.996 A | 4.880 A | 4.763 A |
+| 1.00 A | 1.339 A | 1.162 A | 0.992 A | 0.824 A | 0.656 A |
+| 0.20 A | 0.545 A | 0.364 A | 0.180 A | 0.016 A | -0.147 A |
+| 0.05 A | 0.396 A | 0.201 A | 0.031 A | -0.137 A | -0.297 A |
+
+Fourth table: where in the on-time the current is measured, which the loop cannot see. The
+ripple is a triangle, so its mean is at the middle of the on interval and a sample there is
+the honest one: 4.996 A for a 5.00 A reference, -4 mA. Sample at the start of the on
+interval - where a drive that reads the counter zero lands - and the same loop settles at
+5.224 A, +224 mA; at the end, 4.763 A, -237 mA. The bias is about half the ripple and it
+changes sign, so it is not a gain error a tuning exercise could remove. At 0.05 A the two
+ends of the interval are 0.396 A and -0.297 A, which is the whole reference and then some:
+the measurement instant decides whether that reference is held at all.
+
+| reference | current free to reverse | diode stops it at zero | change |
+| --- | --- | --- | --- |
+| 5.00 A | 4.996 A | 4.996 A | 0 mA |
+| 1.00 A | 0.992 A | 0.992 A | 0 mA |
+| 0.20 A | 0.180 A | 0.180 A | -1 mA |
+| 0.05 A | 0.031 A | 0.031 A | 0 mA |
+
+Fifth table: the diode's one-way conduction. While both switches are off the current
+freewheels until it reaches zero and then stops, because the diode carrying it cannot
+conduct the other way. It is worth +0 mA at 5.00 A and no more than -1 mA anywhere in the
+sweep: the freewheel window is 1.0 us of a 50 us period, and a current that crosses zero
+inside it has the rest of the on-time to be driven back. So the device is not the reason a
+small reference cannot be held either; the measurement instant and the ripple are.
 ```
 
 ## Field weakening above base speed
@@ -902,7 +950,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 148 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 151 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -932,14 +980,19 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   current step held a 0.2 A reference to within 0.002 A with a full microsecond of dead time, and the
   switching-level model (`focsim switching`, `focsim/switching.py`) says why that is right and still
   misleading: with volts to spare the integrator absorbs the dead-time error within a few periods
-  (+4 mA on a 5 A reference), and the moment the duty pins at the rail it cannot, so the same
+  (nothing on a 5 A reference), and the moment the duty pins at the rail it cannot, so the same
   microsecond costs 260 mA. The small-current behaviour is not dead time at all: at 20 kHz this
   winding's ripple is 0.70 A peak to peak, so a 0.20 A reference sits inside its own ripple and no
-  loop holds it. Still absent from the switching model are the diode drop and the blanking, which is
-  where a real drive's crossover distortion comes from. The diode's forward drop is in the model now
-  (`switching`, 0.7 V assumed) and it is worth +3 mA at 5 A, +1 mA at 0.05 A and -13 mA at the rail:
-  it acts only during the dead interval, a 50th of the period, so it is a tenth of what the dead time
-  costs even where the loop cannot compensate it.
+  loop holds it. The diode's forward drop is in the model (`switching`, 0.7 V assumed) and it is
+  worth +1 mA at 1 A and -13 mA at the rail: it acts only during the dead interval, a 50th of the
+  period, so it is a tenth of what the dead time costs even where the loop cannot compensate it. The
+  diode's one-way conduction is modelled too, and worth no more than a milliamp at these currents.
+  What is left absent is the blanking window around each edge and any real current-sense filter: the
+  model measures the current at an instant, and the instant is a parameter (`sample_phase`). That
+  parameter is not a detail - sampling at the start of the on interval settles a 5 A reference at
+  5.224 A and at the end at 4.763 A, against 4.996 A at the middle - so a real drive's sample point
+  is a bias of half the ripple that no tuning can remove. Where the crossover distortion comes from,
+  then, is the measurement instant plus the ripple, not the device.
 - **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
   with an assumed level, the filter is first order, and a delay can be put on the current the
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer

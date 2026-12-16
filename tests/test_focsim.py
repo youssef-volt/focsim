@@ -820,6 +820,22 @@ check("at a small reference the ripple is bigger than the reference itself",
 check("and once the duty is past the rail the same dead time costs hundreds of mA",
       _sw_speed[3820]["duty"] > 1.0 and _sw_speed[3820]["change_ma"] < -200.0,
       "duty %.2f, %+.0f mA" % (_sw_speed[3820]["duty"], _sw_speed[3820]["change_ma"]))
+_sw_phase = {round(ph, 2): {round(x["i_ref"], 2): x for x in _sw["sample"]
+                             if round(x["phase"], 2) == round(ph, 2)}
+             for ph in (0.0, 0.5, 1.0)}
+check("the measurement instant is worth about half the ripple and changes sign",
+      abs(_sw_phase[0.0][5.0]["settled_a"] - _sw_phase[1.0][5.0]["settled_a"]) > 0.4
+      and _sw_phase[0.0][5.0]["error_ma"] > 150.0 and _sw_phase[1.0][5.0]["error_ma"] < -150.0,
+      "%.3f A at the start, %.3f A at the end of the on interval"
+      % (_sw_phase[0.0][5.0]["settled_a"], _sw_phase[1.0][5.0]["settled_a"]))
+check("and sampling at the middle of the on interval is the honest one",
+      abs(_sw_phase[0.5][5.0]["error_ma"]) < 20.0 and abs(_sw_phase[0.5][1.0]["error_ma"]) < 20.0,
+      "%+.0f mA at 5 A, %+.0f mA at 1 A"
+      % (_sw_phase[0.5][5.0]["error_ma"], _sw_phase[0.5][1.0]["error_ma"]))
+check("the diode stopping the current at zero is worth no more than a milliamp here",
+      all(abs(r["change_ma"]) <= 5.0 for r in _sw["reverse"]),
+      "range %+.0f to %+.0f mA" % (min(r["change_ma"] for r in _sw["reverse"]),
+                                   max(r["change_ma"] for r in _sw["reverse"])))
 check("the README carries the switching tables verbatim",
       switching.to_markdown(_sw) in _readme)
 
