@@ -278,7 +278,7 @@ def main():
                 .replace("__ENGINE__", engine)
                 .replace("__COUPLING__", coupling_js)
                 .replace("__PRESETS__", json.dumps(PRESETS, indent=1)))
-    out = os.path.join(ROOT, "demo", "index.html")
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "demo", "index.html")
     with open(out, "w") as fh:
         fh.write(html)
     print("wrote", out, len(html), "bytes")

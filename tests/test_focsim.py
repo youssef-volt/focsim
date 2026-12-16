@@ -681,6 +681,20 @@ _cas_md = cascade.current_delay_markdown(_rep_cas)
 check("the README carries the cascade current-delay table verbatim", _cas_md in _readme,
       "table missing from README" if _cas_md not in _readme else "")
 
+# the page in the repository has to be the page the builder writes, or the README advertises a demo
+# that is not the one in the tree
+import subprocess as _subprocess
+import tempfile as _tempfile
+with _tempfile.TemporaryDirectory() as _tmp:
+    _out = os.path.join(_tmp, "index.html")
+    _subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "tools", "build_demo.py"), _out],
+        check=True, capture_output=True)
+    _fresh = open(_out, encoding="utf-8").read()
+_committed = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "demo", "index.html"), encoding="utf-8").read()
+check("demo/index.html is what tools/build_demo.py writes", _fresh == _committed)
+
 # every command the README documents has to parse against the CLI it documents. This is the class of
 # defect that has shipped twice in this series: a flag renamed in the code, the README left behind.
 import shlex as _shlex
