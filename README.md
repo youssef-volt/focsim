@@ -295,6 +295,42 @@ saturate. Both axes freeze their integrator when the command is clamped at the b
 integration, the rule `focsim/sim.py` already used - so a run above the ceiling, where the d command
 sits at the rail, does not wind up.
 
+### Which limit the inverter applies
+
+One convention in this repository was never written down. The steady-state sections solve
+`vd^2 + vq^2 <= vmax^2`; `coupling.simulate` clamps `vd` and `vq` separately at vmax, which allows a
+magnitude up to sqrt(2) times the bus. Both are models of an inverter and only the first matches the
+constraint the rest of the file uses, so the difference is worth a number rather than a footnote.
+`--clamp-effect` runs the same experiment both ways, with the d axis held at zero so the clamp is the
+only thing that differs:
+
+```bash
+python3 -m focsim coupling --clamp-effect --motor 5065-hub
+```
+
+```
+| electrical frequency | q error, per-axis clamp | q error, vector clamp |
+| --- | --- | --- |
+| 1011 Hz (0.8x) | +0.00 A | +0.00 A |
+| 1264 Hz (1.0x) | +0.00 A | +0.00 A |
+| 1391 Hz (1.1x) | +0.00 A | +0.00 A |
+| 1517 Hz (1.2x) | +0.00 A | +2.65 A, lost |
+| 1644 Hz (1.3x) | +27.39 A, lost | +8.37 A, lost |
+
+The vector limit is met at 1264 Hz. Clamping each axis on its own holds the reference to
+1531 Hz (121% of it) and clamping the vector holds it to 1503 Hz, so the per-axis convention
+is worth 2% more speed than the equations allow - the bridge is being asked for up to
+sqrt(2) times the bus it has.
+```
+
+The clamp convention is worth 2%: 1531 Hz per axis against 1503 Hz for the vector. That is smaller
+than the gap between either of them and the 1264 Hz this section calls the limit, and the rest of
+that gap is not the clamp at all. `max_electrical_hz` adds the two voltage terms linearly -
+`we L iq` for the d axis plus `R iq + ke wm` for the q axis - when the bus constrains their
+magnitude, so the exact root is higher: 1497 Hz, which is the number the field-weakening section
+starts from. So the simulation is not cheating its way past the bus; it is being compared against the
+linear estimate, and the two conventions differ by a couple of percent on top of that.
+
 ### The same question for the whole speed loop
 
 That section closes the current loop at a fixed speed. The speed cascade in `focsim/sim.py` had the
@@ -1021,7 +1057,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 159 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 161 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1083,11 +1119,12 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   it.
 - **The simulated inverter clamps each axis, not the vector.** `coupling.simulate` limits |vd| and
   |vq| to vmax separately, so a run can sit at up to sqrt(2) times the bus that the dq equations
-  allow, and it does: with the q axis asked for 5 A it holds that reference to 1531 Hz on the 5065
-  against the 1264 Hz the vector limit allows (121%), to 1747 Hz against 1367 Hz on the drone (128%),
-  and to 177 Hz against 110 Hz on the servo (161%). Every steady-state section in this README uses
-  the vector limit, so those numbers are the conservative ones and the simulations are the
-  optimistic ones. The d axis takes a reference now (`id_ref_a`, default zero, which is what every
+  allow. It does, but the size of that is 2 to 3 percent, not the 21 to 61 percent the raw comparison
+  against `max_electrical_hz` suggests: with the q axis asked for 5 A the per-axis clamp holds to
+  1531 Hz on the 5065 and the vector clamp to 1503 Hz, 1747 against 1703 Hz on the drone, and 177
+  against 171 Hz on the servo (`coupling --clamp-effect` measures it). The rest of the gap is that
+  `max_electrical_hz` adds the two voltage terms linearly where the bus constrains their magnitude,
+  which is why the field-weakening section's exact root is 1497 Hz against the same 1264 Hz. The d axis takes a reference now (`id_ref_a`, default zero, which is what every
   number here was computed with) so field weakening can be asked of a controller, but the clamp
   convention is unchanged and is the thing to fix before believing a simulated field-weakening
   result.

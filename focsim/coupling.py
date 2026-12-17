@@ -24,6 +24,7 @@ where it is instead of charging against a voltage the inverter cannot deliver. T
 the bus ceiling, where the d command sits at the rail for the whole run.
 """
 import math
+import textwrap
 
 import numpy as np
 
@@ -36,8 +37,14 @@ def steady_state_d_current(motor, iq, we_rad_s):
 
 
 def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.0,
-             substeps=40, decoupled=False, vmax=None, bemf_feedforward=True, id_ref_a=0.0):
+             substeps=40, decoupled=False, vmax=None, bemf_feedforward=True, id_ref_a=0.0,
+             vector_limit=False):
     """Both axes, one q-axis PI designed by the single-axis method, optional decoupling.
+
+    ``vector_limit`` clamps the voltage *vector* to vmax instead of clamping each axis separately.
+    Both are models of an inverter; only the vector one matches the constraint the steady-state
+    sections solve (vd^2 + vq^2 <= vmax^2). The per-axis clamp is the older behaviour and stays the
+    default so every published number is unchanged; `clamp_effect` prices the difference.
 
     ``id_ref_a`` is what the d-axis PI is asked to hold. Zero is the usual command and every number
     published before this existed. A negative value is field weakening: the d axis is asked to cancel
@@ -63,21 +70,32 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
     for k in range(n):
         if k % substeps == 0:
             # controller update, zero-order hold
+            vd = 0.0
+            trial_d = integ_d
             if decoupled:
                 err_d = id_ref_a - id_c
                 trial_d = integ_d + iq_pi["Ki"] * Ts * err_d
                 vd = iq_pi["Kp"] * err_d + trial_d - we * L * iq_c
-                vd_cmd = max(-vmax, min(vmax, vd))
-                if vd == vd_cmd:
-                    integ_d = trial_d      # conditional integration, the same rule as the q loop
-            else:
-                vd_cmd = 0.0                 # nothing holds the d axis at all
             err_q = iq_ref - iq_c
             trial_q = integ_q + Ki * Ts * err_q
             vq = Kp * err_q + trial_q + (motor["ke"] * wm if bemf_feedforward else 0.0)
-            vq_cmd = max(-vmax, min(vmax, vq))
-            if (vq == vq_cmd):
-                integ_q = trial_q
+            if vector_limit:
+                mag = math.hypot(vd, vq)
+                if mag > vmax:
+                    # the bridge holds the vector inside the circle, so both components give way
+                    vd_cmd, vq_cmd = vd * vmax / mag, vq * vmax / mag
+                else:
+                    vd_cmd, vq_cmd = vd, vq
+                    integ_q = trial_q
+                    if decoupled:
+                        integ_d = trial_d
+            else:
+                vd_cmd = max(-vmax, min(vmax, vd)) if decoupled else 0.0
+                if decoupled and vd == vd_cmd:
+                    integ_d = trial_d   # conditional integration, the same rule as the q loop
+                vq_cmd = max(-vmax, min(vmax, vq))
+                if (vq == vq_cmd):
+                    integ_q = trial_q
         # plant
         did = (vd_cmd - R * id_c + we * L * iq_c) / L
         diq = (vq_cmd - R * iq_c - we * L * id_c - motor["ke"] * wm) / L
@@ -92,6 +110,7 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
     last = {"id": id_c, "iq": iq_c}
     peak_v = max(max(abs(p["vd"]), abs(p["vq"])) for p in trace) if trace else 0.0
     return {"trace": trace, "id_final": last["id"], "iq_final": last["iq"], "id_ref_a": id_ref_a,
+            "vector_limit": bool(vector_limit),
             "iq_error": iq_ref - last["iq"], "we_hz": we_hz, "decoupled": decoupled,
             "peak_voltage_v": peak_v, "voltage_limited": peak_v >= vmax - 1e-9,
             "integ_d": integ_d}
@@ -107,6 +126,79 @@ def max_electrical_hz(motor, iq_ref=5.0, vmax=None):
     vmax = motor["vmax"] if vmax is None else vmax
     p = motor.get("pole_pairs", 7)
     return (vmax - motor["R"] * iq_ref) / (motor["ke"] / p + motor["L"] * iq_ref) / (2 * math.pi)
+
+
+#: how far off a reference still counts as holding it, A
+HOLD_TOL_A = 0.5
+
+
+def clamp_effect(motor, bandwidth_hz=1000.0, iq_ref=5.0, t_end=0.02, tol_a=HOLD_TOL_A):
+    """What the two voltage-clamp conventions are worth: per-axis, and the vector.
+
+    Both runs have the d axis held at zero, because that is the case where the clamp is the only
+    thing that differs. The steady-state sections solve |v| <= vmax. The simulator has always clamped each component at
+    vmax on its own, which allows a magnitude up to sqrt(2) vmax, so it can hold a reference at a
+    speed the equations call impossible. This runs both conventions and reports the highest speed at
+    which each still holds the q reference, which is the size of the difference.
+    """
+    ceiling = max_electrical_hz(motor, iq_ref)
+
+    def holds(fraction, vector):
+        r = simulate(motor, bandwidth_hz, iq_ref=iq_ref, we_hz=ceiling * fraction, t_end=t_end,
+                     decoupled=True, vector_limit=vector)
+        return abs(r["iq_error"]) <= tol_a
+
+    def highest(vector):
+        lo, hi = 0.0, 2.5
+        if not holds(lo, vector):
+            return 0.0
+        if holds(hi, vector):
+            return ceiling * hi
+        for _ in range(20):
+            mid = 0.5 * (lo + hi)
+            if holds(mid, vector):
+                lo = mid
+            else:
+                hi = mid
+        return ceiling * lo
+
+    rows = []
+    for f in (0.8, 1.0, 1.1, 1.2, 1.3):
+        a = simulate(motor, bandwidth_hz, iq_ref=iq_ref, we_hz=ceiling * f, t_end=t_end,
+                     decoupled=True)
+        b = simulate(motor, bandwidth_hz, iq_ref=iq_ref, we_hz=ceiling * f, t_end=t_end,
+                     decoupled=True, vector_limit=True)
+        rows.append({"fraction": f, "we_hz": ceiling * f,
+                     "iq_error_per_axis_a": a["iq_error"],
+                     "iq_error_vector_a": b["iq_error"],
+                     "holds_per_axis": abs(a["iq_error"]) <= tol_a,
+                     "holds_vector": abs(b["iq_error"]) <= tol_a})
+    return {"motor": motor.get("name"), "bandwidth_hz": bandwidth_hz, "iq_ref_a": iq_ref,
+            "vector_limit_hz": ceiling,
+            "per_axis_ceiling_hz": highest(False), "vector_ceiling_hz": highest(True),
+            "rows": rows}
+
+
+def clamp_effect_markdown(rep):
+    lines = ["| electrical frequency | q error, per-axis clamp | q error, vector clamp |",
+             "| --- | --- | --- |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f Hz (%.1fx) | %+.2f A%s | %+.2f A%s |" % (
+            r["we_hz"], r["fraction"], r["iq_error_per_axis_a"],
+            "" if r["holds_per_axis"] else ", lost", r["iq_error_vector_a"],
+            "" if r["holds_vector"] else ", lost"))
+    lines.append("")
+    lines.append(textwrap.fill(
+        "The vector limit is met at %.0f Hz. Clamping each axis on its own holds the reference to "
+        "%.0f Hz (%.0f%% of it) and clamping the vector holds it to %.0f Hz, so the per-axis "
+        "convention is worth %.0f%% more speed than the equations allow - the bridge is being asked "
+        "for up to sqrt(2) times the bus it has."
+        % (rep["vector_limit_hz"], rep["per_axis_ceiling_hz"],
+           100.0 * rep["per_axis_ceiling_hz"] / rep["vector_limit_hz"] if rep["vector_limit_hz"] else 0.0,
+           rep["vector_ceiling_hz"],
+           100.0 * (rep["per_axis_ceiling_hz"] / rep["vector_ceiling_hz"] - 1.0)
+           if rep["vector_ceiling_hz"] else 0.0), width=92))
+    return "\n".join(lines)
 
 
 def sweep(motor, bandwidth_hz=1000.0, iq_ref=5.0, speeds_hz=None):

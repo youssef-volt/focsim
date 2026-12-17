@@ -260,6 +260,13 @@ def cmd_tune(args):
 def cmd_coupling(args):
     """What the missing d axis would do at the speeds this motor's bus can actually reach."""
     m = motor_mod.get(args.motor)
+    if args.clamp_effect:
+        rep = coupling.clamp_effect(m, bandwidth_hz=args.bandwidth, iq_ref=args.current)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+            return rep
+        print(coupling.clamp_effect_markdown(rep))
+        return rep
     if args.sweep_limits:
         rep = coupling.limit_sweep(m, current_bandwidth_hz=args.bandwidth,
                                    load_torque_step=args.load)
@@ -692,6 +699,8 @@ def build_parser():
     c.add_argument("--current", type=float, default=5.0)
     c.set_defaults(func=cmd_coupling)
 
+    c.add_argument("--clamp-effect", action="store_true",
+                   help="what the two voltage-clamp conventions are worth: per-axis and the vector")
     fw = sub.add_parser("fieldweakening", help="speed a negative d-axis current buys")
     fw.add_argument("--motor", default="5065-hub", choices=sorted(motor_mod.EXAMPLES))
     fw.add_argument("--current", type=float, default=5.0, help="iq held, A")

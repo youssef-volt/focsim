@@ -868,6 +868,17 @@ check("the diode drop is small everywhere, and smaller than the dead time at the
       "range %+.0f to %+.0f mA" % (min(r["change_ma"] for r in _sw["device"]),
                                    max(r["change_ma"] for r in _sw["device"])))
 
+# the two clamp conventions: the vector one is what the steady-state sections solve, and it is worth
+# a couple of percent, so the convention is a knob rather than a rewrite
+_clamp = coupling.clamp_effect(motor_mod.get("5065-hub"))
+check("clamping the vector holds the q reference to within a few percent of clamping each axis",
+      0.95 < _clamp["vector_ceiling_hz"] / _clamp["per_axis_ceiling_hz"] < 1.0,
+      "%.0f Hz vector against %.0f Hz per axis" % (_clamp["vector_ceiling_hz"],
+                                                   _clamp["per_axis_ceiling_hz"]))
+check("and the README carries the clamp table verbatim",
+      coupling.clamp_effect_markdown(_clamp) in open(
+          __file__.rsplit("/", 2)[0] + "/README.md").read())
+
 # the d axis takes a reference now, and the simulated inverter clamps each axis rather than the vector
 _idref = coupling.simulate(motor_mod.get("5065-hub"), 700.0, iq_ref=5.0, we_hz=600.0, t_end=0.02,
                            decoupled=True, id_ref_a=-3.0)
