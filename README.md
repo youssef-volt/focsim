@@ -234,7 +234,7 @@ design on a hot winding has an integral that is 39% slow, while `Kp = L*wc` does
 temperature's resistance.
 
 ```bash
-python3 -m focsim adapt --hot
+python3 -m focsim adapt --hot --speed-rpm 2000
 ```
 
 ```
