@@ -34,9 +34,34 @@ def kel(motor):
     return motor["ke"] / motor.get("pole_pairs", 7)
 
 
+def l_of(motor, id_a, iq_a):
+    """Inductance at this operating point, H.
+
+    A real winding's inductance falls as the current rises: the iron saturates. `i_sat_a` is the
+    current at which L has fallen to half its unsaturated value, with the shape
+
+        L = L0 / (1 + |i| / i_sat),   |i| = sqrt(id^2 + iq^2)
+
+    so the flux the winding carries, L*|i|, approaches L0*i_sat instead of growing with current.
+    Unset, the default, the inductance is the constant in `motor.py` and every number published
+    before this existed is unchanged.
+    """
+    l0 = motor["L"]
+    i_sat = motor.get("i_sat_a")
+    if not i_sat:
+        return l0
+    return l0 / (1.0 + math.hypot(id_a, iq_a) / i_sat)
+
+
+def flux_cancelled(motor, id_a, iq_a):
+    """Flux the d axis cancels, Wb: L(i) * |id|, and the ceiling it runs into when L falls."""
+    return l_of(motor, id_a, iq_a) * abs(id_a)
+
+
 def voltage(motor, id_a, iq_a, we_rad_s, vmax=None):
     """Steady-state dq voltage at this operating point, and whether it fits the bus."""
-    R, L, ke = motor["R"], motor["L"], kel(motor)
+    R, ke = motor["R"], kel(motor)
+    L = l_of(motor, id_a, iq_a)
     vmax = motor["vmax"] if vmax is None else vmax
     vd = R * id_a - we_rad_s * L * iq_a
     vq = R * iq_a + we_rad_s * L * id_a + ke * we_rad_s
@@ -50,7 +75,8 @@ def max_we_without_field_weakening(motor, iq_a, vmax=None):
     This is the exact root, not the linear sum of the two voltage terms, so it is slightly higher
     than the conservative estimate the coupling sweep uses.
     """
-    R, L, ke = motor["R"], motor["L"], kel(motor)
+    R, ke = motor["R"], kel(motor)
+    L = l_of(motor, 0.0, iq_a)
     vmax = motor["vmax"] if vmax is None else vmax
     a = (L * iq_a) ** 2 + ke ** 2
     b = 2.0 * R * iq_a * ke
@@ -64,20 +90,46 @@ def max_we_without_field_weakening(motor, iq_a, vmax=None):
 def linear_estimate_we(motor, iq_a, vmax=None):
     """The conservative estimate: R iq + we (L iq + ke) = vmax, i.e. the terms added not squared."""
     vmax = motor["vmax"] if vmax is None else vmax
-    return (vmax - motor["R"] * iq_a) / (kel(motor) + motor["L"] * iq_a)
+    return (vmax - motor["R"] * iq_a) / (kel(motor) + l_of(motor, 0.0, iq_a) * iq_a)
 
 
 def best_id(motor, iq_a, we_rad_s, imax_a=IMAX_A, vmax=None):
-    """The d-axis current that minimises the voltage magnitude, inside the current circle."""
-    R, L, ke = motor["R"], motor["L"], kel(motor)
+    """The d-axis current that minimises the voltage magnitude, inside the current circle.
+
+    With a constant inductance the voltage magnitude is a quadratic in id and the minimum is the
+    closed form below. Once the inductance depends on the current that quadratic is gone, so the
+    same question is answered by a coarse scan of the current circle and a golden-section refine
+    inside the bracket. Both branches return the same number when no saturation is set.
+    """
+    R, ke = motor["R"], kel(motor)
     id_floor = -math.sqrt(max(imax_a ** 2 - iq_a ** 2, 0.0))
     if we_rad_s <= 0:
         return 0.0
-    a = we_rad_s * L * iq_a                 # the constant part of vd
-    b = R * iq_a + ke * we_rad_s            # the constant part of vq
-    c = we_rad_s * L                        # the id coefficient in vq
-    id_star = (R * a - c * b) / (R * R + c * c)
-    return float(min(0.0, max(id_floor, id_star)))
+    if not motor.get("i_sat_a"):
+        L = motor["L"]
+        a = we_rad_s * L * iq_a                 # the constant part of vd
+        b = R * iq_a + ke * we_rad_s            # the constant part of vq
+        c = we_rad_s * L                        # the id coefficient in vq
+        id_star = (R * a - c * b) / (R * R + c * c)
+        return float(min(0.0, max(id_floor, id_star)))
+
+    def mag(id_a):
+        return voltage(motor, id_a, iq_a, we_rad_s, vmax)["mag"]
+
+    n = 200
+    grid = [id_floor + (0.0 - id_floor) * (i / n) for i in range(n + 1)]
+    best = min(range(n + 1), key=lambda i: mag(grid[i]))
+    lo = grid[max(best - 1, 0)]
+    hi = grid[min(best + 1, n)]
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    for _ in range(60):
+        a1 = hi - phi * (hi - lo)
+        a2 = lo + phi * (hi - lo)
+        if mag(a1) < mag(a2):
+            hi = a2
+        else:
+            lo = a1
+    return float(0.5 * (lo + hi))
 
 
 def max_we_with_field_weakening(motor, iq_a, imax_a=IMAX_A, vmax=None, iterations=80):
@@ -133,9 +185,50 @@ def report(motor, name=None, iq_a=5.0, imax_a=IMAX_A, vmax=None):
     return {"motor": name, "iq_a": iq_a, "imax_a": imax_a,
             "vmax_v": vmax if vmax is not None else motor["vmax"],
             "pole_pairs": motor.get("pole_pairs", 7),
+            "i_sat_a": motor.get("i_sat_a"),
             "base_hz": base, "top_hz": top, "linear_estimate_hz": linear,
             "gain_pct": 100.0 * (top / base - 1.0) if base else None,
-            "id_at_top_a": id_top, "rows": sw["rows"]}
+            "id_at_top_a": id_top,
+            "flux_cancelled_wb": flux_cancelled(motor, id_top, iq_a),
+            "rows": sw["rows"]}
+
+
+def saturation_effect(motor, iq_a=5.0, imax_a=IMAX_A, saturations=(None, 40.0, 20.0, 10.0, 5.0)):
+    """The same field weakening with the inductance falling as the current rises.
+
+    `i_sat_a` is the current at which the inductance has halved. `None` is the constant-inductance
+    machine every earlier number in this repository came from. The rows say what each one is worth:
+    the base speed moves (a saturating winding has less reactance drop at iq), the field-weakened
+    ceiling moves, and the flux the d axis cancels runs into L0*i_sat.
+    """
+    rows = []
+    for i_sat in saturations:
+        mo = dict(motor)
+        if i_sat is None:
+            mo.pop("i_sat_a", None)
+        else:
+            mo["i_sat_a"] = i_sat
+        rep = report(mo, motor.get("name"), iq_a, imax_a)
+        rows.append({"i_sat_a": i_sat, "base_hz": rep["base_hz"], "top_hz": rep["top_hz"],
+                     "gain_pct": rep["gain_pct"], "id_at_top_a": rep["id_at_top_a"],
+                     "flux_cancelled_wb": rep["flux_cancelled_wb"],
+                     "flux_ceiling_wb": (motor["L"] * i_sat) if i_sat else None})
+    return {"motor": motor.get("name"), "iq_a": iq_a, "imax_a": imax_a,
+            "pole_pairs": motor.get("pole_pairs", 7), "rows": rows}
+
+
+def to_markdown_saturation(eff):
+    lines = ["%s: iq %.1f A, %.1f A of current headroom, inductance halving at each `i_sat`." % (
+        eff["motor"] or "the motor", eff["iq_a"], eff["imax_a"]), "",
+        "| L halves at | base speed | ceiling | gain | id at ceiling | flux cancelled | flux ceiling |",
+        "| --- | --- | --- | --- | --- | --- | --- |"]
+    for r in eff["rows"]:
+        lines.append("| %s | %.0f Hz | %.0f Hz | %+.1f%% | %+.2f A | %.2f mWb | %s |" % (
+            "never" if r["i_sat_a"] is None else "%.0f A" % r["i_sat_a"],
+            r["base_hz"], r["top_hz"], r["gain_pct"], r["id_at_top_a"],
+            1000.0 * r["flux_cancelled_wb"],
+            "none" if r["flux_ceiling_wb"] is None else "%.2f mWb" % (1000.0 * r["flux_ceiling_wb"])))
+    return "\n".join(lines)
 
 
 def to_markdown(rep):

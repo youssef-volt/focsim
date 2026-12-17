@@ -868,6 +868,19 @@ check("the diode drop is small everywhere, and smaller than the dead time at the
       "range %+.0f to %+.0f mA" % (min(r["change_ma"] for r in _sw["device"]),
                                    max(r["change_ma"] for r in _sw["device"])))
 
+# saturation: a knee on the inductance takes gain away, and leaves the rest of the answer standing
+_eff = fw.saturation_effect(motor_mod.get("5065-hub"), iq_a=5.0, imax_a=10.0)
+_sat_rows = _eff["rows"]
+_plain = fw.report(motor_mod.get("5065-hub"), "5065-hub", iq_a=5.0, imax_a=10.0)
+check("a saturating inductance costs field-weakening gain, and only gain",
+      _sat_rows[0]["i_sat_a"] is None
+      and abs(_sat_rows[0]["top_hz"] - _plain["top_hz"]) < 1e-9
+      and all(r["top_hz"] > r["base_hz"] for r in _sat_rows)
+      and all(a["gain_pct"] > b["gain_pct"] for a, b in zip(_sat_rows, _sat_rows[1:])),
+      ", ".join("%+.1f%%" % r["gain_pct"] for r in _sat_rows))
+check("the README carries the saturation table verbatim",
+      fw.to_markdown_saturation(_eff) in _readme)
+
 # --- every image in this README has to have a command that writes it
 _builders = {
     "autotune.png": "tools/make_figures.py",

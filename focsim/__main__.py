@@ -464,6 +464,15 @@ def cmd_report(args):
 def cmd_fieldweakening(args):
     """What a negative d-axis current buys above base speed, and what it costs in current."""
     mo = motor_mod.get(args.motor)
+    if args.sat_sweep:
+        eff = fieldweakening.saturation_effect(mo, iq_a=args.current, imax_a=args.imax)
+        if args.json:
+            print(json.dumps(eff, indent=1))
+            return eff
+        print(fieldweakening.to_markdown_saturation(eff))
+        return eff
+    if args.i_sat is not None:
+        mo["i_sat_a"] = args.i_sat
     rep = fieldweakening.report(mo, args.motor, iq_a=args.current, imax_a=args.imax)
     if args.json:
         print(json.dumps(rep, indent=1))
@@ -688,6 +697,10 @@ def build_parser():
     fw.add_argument("--current", type=float, default=5.0, help="iq held, A")
     fw.add_argument("--imax", type=float, default=fieldweakening.IMAX_A,
                     help="peak current available, A")
+    fw.add_argument("--i-sat", type=float, default=None,
+                    help="current at which the inductance has halved, A (default: constant L)")
+    fw.add_argument("--sat-sweep", action="store_true",
+                    help="the same question at several saturation knees, against constant L")
     fw.add_argument("--json", action="store_true")
     fw.set_defaults(func=cmd_fieldweakening)
 

@@ -830,6 +830,46 @@ one, and it is now checked against the exact root in the test file. And the ceil
 one-dimensional search, because for a fixed speed the voltage magnitude is a quadratic in id with a
 closed-form minimum, so the best id is computed rather than stepped.
 
+Saturation is the reason that 52% is optimistic. Every number above treats L as a constant, so the
+flux the d axis cancels grows with id and stops only at the current circle; in a real winding the
+iron saturates, L falls as the current rises, and each further amp of id cancels less than the one
+before. The module takes a knee: `i_sat_a` is the current at which the inductance has halved, with
+`L = L0 / (1 + |i| / i_sat)`, so the flux the winding carries approaches `L0 * i_sat` instead of
+growing without bound. `--i-sat` sets one knee on the same command; the sweep below is the honest
+way to read it. `--sat-sweep` asks the same question at several knees and prints the
+constant-L machine as its first row:
+
+```bash
+python3 -m focsim fieldweakening --motor 5065-hub --current 5 --imax 10 --sat-sweep
+```
+
+```
+5065-hub: iq 5.0 A, 10.0 A of current headroom, inductance halving at each `i_sat`.
+
+| L halves at | base speed | ceiling | gain | id at ceiling | flux cancelled | flux ceiling |
+| --- | --- | --- | --- | --- | --- | --- |
+| never | 1497 Hz | 2273 Hz | +51.8% | -8.66 A | 1.04 mWb | none |
+| 40 A | 1504 Hz | 2092 Hz | +39.1% | -8.66 A | 0.83 mWb | 4.80 mWb |
+| 20 A | 1509 Hz | 1980 Hz | +31.2% | -8.66 A | 0.69 mWb | 2.40 mWb |
+| 10 A | 1515 Hz | 1851 Hz | +22.2% | -8.66 A | 0.52 mWb | 1.20 mWb |
+| 5 A | 1522 Hz | 1733 Hz | +13.9% | -8.66 A | 0.35 mWb | 0.60 mWb |
+```
+
+The gain falls with the knee; the id does not move. At every knee the best id is still the floor of
+the current circle, -8.66 A, because weakening is still the only thing that buys speed above base
+speed and it is still worth using all of it. What changes is what each amp buys: on this motor a
+knee at 10 A, a current the drive already runs at, takes the gain from 52% to 22%, and at 5 A it is
+14%. The drone motor loses the same share of a bigger number, 65% to 27% at 10 A, and the servo,
+which had 1.6% to begin with, is down to 0.8%.
+
+Two things the table makes explicit. The base speed moves the other way, up 1% to 2%, because a
+saturating winding has less reactance drop at iq to overcome before the back-EMF fills the bus, so
+the ceiling is measured from a slightly higher floor. And the last column is the flux the d axis
+could ever cancel, `L0 * i_sat`, not the flux it does cancel: at these knees the current circle
+binds first, so that bound is approached only when the peak current is far above the knee. The knee
+itself is a model and not a measurement - nothing here knows where a real winding saturates, which
+is why the table sweeps it rather than quoting one value.
+
 ## Tuning from a measurement
 
 Every section above starts from R and L. A drive does not have them: it has a nameplate, a winding
@@ -981,7 +1021,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 155 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 157 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -997,8 +1037,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
 - **Field weakening is steady state.** It solves the dq voltage equations at each speed; there is
-  no controller behind the id it reports, no saturation (L is a constant, and saturation is what
-  limits real field weakening), and no thermal limit on holding id continuously.
+  no controller behind the id it reports, no thermal limit on holding id continuously, and the
+  saturation it does have is a knee you set, not a curve you measured: `--sat-sweep` shows what
+  several knees are worth, and a knee at the peak current takes the 5065's gain from 52% to 22%,
+  where constant inductance gives 52%.
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
   transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
@@ -1079,7 +1121,8 @@ focsim/cascade.py       what the speed/current bandwidth ratio costs, in margin 
 focsim/coupling.py         both axes with the cross terms, to measure what the single axis misses
 focsim/metrics.py       rise time, overshoot, settling, load dip
 focsim/sensing.py       current-sense noise, the filter that pays for it, and a late reading
-focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations
+focsim/fieldweakening.py  speed a negative d-axis current buys, from the dq voltage equations, and
+                        what a saturating inductance does to it
 focsim/autotune.py      R and L from a recorded voltage step, and the design that comes out of it
 focsim/switching.py     the switching period itself: the duty, the dead time, the current near zero
 focsim/__main__.py      CLI: design, report, tune, coupling, sensing, fieldweakening, autotune, cascade
