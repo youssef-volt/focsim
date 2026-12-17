@@ -849,6 +849,16 @@ check("and blanking never reaches a centre-aligned sample at this duty",
       not _sw_blank[(5.0, 0.5, 5e-6)]["sample_blanked"]
       and _sw_blank[(5.0, 0.0, 1e-6)]["sample_blanked"],
       "edge sample pushed at 1 us, centre sample untouched at 5 us")
+_sw_filt = {(r["bandwidth_hz"], r["sense_tau_s"]): r for r in _sw["filter"]}
+check("a sense filter is invisible to a slow loop and eats a fast one",
+      _sw_filt[(700.0, 200e-6)]["ripple_pp_a"] < 1.3 * _sw_filt[(700.0, 0.0)]["ripple_pp_a"]
+      and _sw_filt[(3000.0, 200e-6)]["ripple_pp_a"] > 4.0 * _sw_filt[(3000.0, 0.0)]["ripple_pp_a"],
+      "%.2f -> %.2f A at 700 Hz, %.2f -> %.2f A at 3 kHz"
+      % (_sw_filt[(700.0, 0.0)]["ripple_pp_a"], _sw_filt[(700.0, 200e-6)]["ripple_pp_a"],
+         _sw_filt[(3000.0, 0.0)]["ripple_pp_a"], _sw_filt[(3000.0, 200e-6)]["ripple_pp_a"]))
+check("and the settled mean survives the filter even where the ripple does not",
+      all(abs(r["error_ma"]) < 150.0 for r in _sw["filter"]),
+      "worst %+.0f mA" % max(_sw["filter"], key=lambda r: abs(r["error_ma"]))["error_ma"])
 check("the README carries the switching tables verbatim",
       switching.to_markdown(_sw) in _readme)
 

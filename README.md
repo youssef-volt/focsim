@@ -655,8 +655,8 @@ absorbs it - which was an argument, not a measurement. `focsim switching` integr
 itself at a fine step and puts the dead time where it belongs, with the diode's own forward drop in
 the interval where a diode is what carries the current, and with the two things that decide whether a
 small reference can be held at all - where in the period the current is measured, how long the
-amplifier's blanking window keeps it from being measured, and the diode stopping the current at zero
-instead of letting it reverse:
+amplifier's blanking window keeps it from being measured, the diode stopping the current at zero
+instead of letting it reverse, and a sense filter inside the loop:
 
 ```bash
 python3 -m focsim switching --motor servo-small
@@ -753,6 +753,21 @@ the bias, but it cannot reach the middle of a 24.5 us on interval. The centre-al
 does not move at all across the same range (4.996 A), because the blanking never reaches it.
 So the blanking is not a cost on top of the sampling choice; it is the reason the choice is
 the middle.
+
+| loop bandwidth | tau 0 us | tau 20 us | tau 50 us | tau 100 us | tau 200 us |
+| --- | --- | --- | --- | --- | --- |
+| 700 Hz | 0.48 A | 0.48 A | 0.46 A | 0.49 A | 0.50 A |
+| 1500 Hz | 0.48 A | 0.48 A | 0.46 A | 0.49 A | 0.53 A |
+| 3000 Hz | 0.48 A | 0.50 A | 1.42 A | 2.35 A | 3.00 A |
+
+Seventh table: a first-order filter on the current the loop sees, which the average-value
+design does not have. The cells are the peak-to-peak ripple at a 5.00 A reference, and the
+settled mean stays within 99 mA of the reference in every cell. At 700 Hz the filter is
+invisible - 0.48 A of ripple with none and 0.50 A with 200 us - because the loop is slow
+enough that the lag is nothing at its crossover. At 3000 Hz the same 200 us lag turns 0.48 A
+into 3.00 A: a filter inside the loop is phase margin, and a design done on the average-
+value plant cannot see it. So the bandwidth a design table quotes is the bandwidth available
+without a filter, and the filter is what decides how much of it survives.
 ```
 
 ## Field weakening above base speed
@@ -966,7 +981,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 153 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 155 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1006,8 +1021,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   The blanking window around each edge is in the model too (`blanking_s`), and it is why the sample
   belongs in the middle: at 5 us of blanking an edge sample moves from 5.224 A to 5.165 A, while a
   centre-aligned sample does not move at all, because the blanking never reaches it. What is still
-  absent is a real current-sense filter: the model measures the current at an instant, and the
-  instant is a parameter (`sample_phase`). That
+  absent is the converter's own non-idealities: the switches are ideal apart from the dead time and
+  the diode drop. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
+  piece of the sensing chain that changes a design decision: at 700 Hz a 200 us filter does nothing
+  (0.50 A of ripple against 0.48 A), and at 3 kHz the same filter takes the ripple to 3.00 A. A loop
+  designed on the average-value plant cannot see that lag. That
   parameter is not a detail - sampling at the start of the on interval settles a 5 A reference at
   5.224 A and at the end at 4.763 A, against 4.996 A at the middle - so a real drive's sample point
   is a bias of half the ripple that no tuning can remove. Where the crossover distortion comes from,

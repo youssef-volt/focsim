@@ -19,7 +19,8 @@ from . import loops
 
 def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_end=0.006,
                   substeps=200, wm=0.0, vmax=None, diode_drop_v=0.0,
-                  diode_blocks_reverse=True, sample_phase=0.5, blanking_s=0.0):
+                  diode_blocks_reverse=True, sample_phase=0.5, blanking_s=0.0,
+                  sense_tau_s=0.0):
     """One switching period at a time, with the dead time in the transitions.
 
     ``dead_time_s`` is split evenly between the two edges of the period, so a period is: dead, upper
@@ -39,6 +40,12 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
     blanking window. That is the whole reason a drive samples in the middle of the on-time instead of
     at the edge - and this model can now price the difference.
 
+    ``sense_tau_s`` is a first-order filter on the current the loop sees, the way a sense amplifier or
+    an anti-alias filter behaves: the measured current chases the real one with that time constant and
+    the loop closes on the measured one. Zero is the unfiltered sample every earlier number used. A
+    filter inside the loop adds phase lag at the crossover, so the interesting question is not whether
+    it changes the settled current but at what bandwidth it stops settling.
+
     ``diode_blocks_reverse`` is the diode's one-way conduction: while both switches are off, the
     current freewheels through a diode until it reaches zero and then stops, because the diode that
     was carrying it cannot conduct the other way and the leg floats. Without it the freewheel
@@ -57,6 +64,7 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
     half_dead = 0.5 * dead
     i = 0.0
     i_sample = 0.0
+    i_filt = 0.0
     integ = 0.0
     t = 0.0
     trace = []
@@ -86,7 +94,7 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
         for k in range(substeps):
             tp = k * dt
             if sample_next and tp >= sample_t:
-                i_mid = i
+                i_mid = i if sense_tau_s <= 0.0 else i_filt
                 sample_next = False
             freewheel = tp < half_dead or tp >= Ts - half_dead
             if freewheel:
@@ -102,6 +110,10 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
                 i_next = 0.0
             i = i_next
             t += dt
+            if sense_tau_s > 0.0:
+                i_filt += (i - i_filt) * min(1.0, dt / sense_tau_s)
+            else:
+                i_filt = i
             if period >= settle_from:
                 i_sum += i
                 i_n += 1
@@ -116,7 +128,7 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
     t90 = next((p["t"] for p in trace if p["i"] >= 0.9 * i_ref), None)
     return {"bandwidth_hz": bandwidth_hz, "i_ref": i_ref, "fsw": fsw,
             "diode_blocks_reverse": diode_blocks_reverse, "sample_phase": sample_phase,
-            "blanking_s": blanking_s, "sample_blanked": sample_blanked,
+            "blanking_s": blanking_s, "sample_blanked": sample_blanked, "sense_tau_s": sense_tau_s,
             "sample_t_s": sample_t,
             "dead_time_s": dead, "substeps": substeps, "vmax": vmax,
             "diode_drop_v": diode_drop_v,
@@ -138,6 +150,10 @@ SPEEDS = (0.0, 200.0, 400.0, 480.0)
 SAMPLE_PHASES = (0.0, 0.25, 0.5, 0.75, 1.0)
 #: blanking windows to visit, s: the time after an edge in which the current cannot be measured
 BLANKING_TIMES = (0.0, 1e-6, 2e-6, 5e-6)
+#: sense-filter time constants to visit, s
+SENSE_TAUS = (0.0, 20e-6, 50e-6, 100e-6, 200e-6)
+#: loop bandwidths at which the filter is compared with the loop that ignores it
+FILTER_BANDWIDTHS = (700.0, 1500.0, 3000.0)
 
 
 def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.0,
@@ -209,7 +225,16 @@ def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.
                                  "error_ma": 1000.0 * (r["current_mean_a"] - ref),
                                  "sample_t_s": r["sample_t_s"],
                                  "sample_blanked": r["sample_blanked"]})
+    filt = []
+    for bw in FILTER_BANDWIDTHS:
+        for tau in SENSE_TAUS:
+            r = sim_switching(motor, bw, refs[0], fsw=fsw, dead_time_s=dead_time_s,
+                              t_end=t_end, substeps=substeps, sense_tau_s=tau)
+            filt.append({"bandwidth_hz": bw, "sense_tau_s": tau,
+                         "settled_a": r["current_mean_a"], "ripple_pp_a": r["ripple_pp_a"],
+                         "error_ma": r["error_ma"]})
     return {"motor": motor.get("label", motor.get("name")), "bandwidth_hz": bandwidth_hz,
+            "filter": filt,
             "sample_phase": 0.5, "reverse": reverse, "sample": sample, "blanking": blanking,
             "fsw": fsw, "dead_time_s": dead_time_s, "i_ref": refs[0], "vmax": motor["vmax"],
             "diode_drop_v": diode_drop_v, "device": device,
@@ -366,4 +391,28 @@ def to_markdown(rep):
         % (edge_top[0]["settled_a"], top, edge_top[-1]["settled_a"],
            1e6 * BLANKING_TIMES[-1], 1e6 * (1.0 / rep["fsw"] - rep["dead_time_s"]) * 0.5,
            mid_top[-1]["settled_a"]), width=92))
+    lines.append("")
+    lines.append("| loop bandwidth | %s |" % " | ".join(
+        "tau %.0f us" % (1e6 * t) for t in SENSE_TAUS))
+    lines.append("| --- | %s |" % " | ".join("---" for _ in SENSE_TAUS))
+    for bw in FILTER_BANDWIDTHS:
+        row = [r for r in rep["filter"] if r["bandwidth_hz"] == bw]
+        lines.append("| %.0f Hz | %s |" % (bw, " | ".join(
+            "%.2f A" % r["ripple_pp_a"] for r in row)))
+    slow = [r for r in rep["filter"] if r["bandwidth_hz"] == FILTER_BANDWIDTHS[0]]
+    fast = [r for r in rep["filter"] if r["bandwidth_hz"] == FILTER_BANDWIDTHS[-1]]
+    lines.append("")
+    lines.append(textwrap.fill(
+        "Seventh table: a first-order filter on the current the loop sees, which the average-value "
+        "design does not have. The cells are the peak-to-peak ripple at a %.2f A reference, and the "
+        "settled mean stays within %.0f mA of the reference in every cell. At %.0f Hz the filter is "
+        "invisible - %.2f A of ripple with none and %.2f A with %.0f us - because the loop is slow "
+        "enough that the lag is nothing at its crossover. At %.0f Hz the same %.0f us lag turns "
+        "%.2f A into %.2f A: a filter inside the loop is phase margin, and a design done on the "
+        "average-value plant cannot see it. So the bandwidth a design table quotes is the bandwidth "
+        "available without a filter, and the filter is what decides how much of it survives."
+        % (rep["i_ref"], max(abs(r["error_ma"]) for r in rep["filter"]),
+           FILTER_BANDWIDTHS[0], slow[0]["ripple_pp_a"], slow[-1]["ripple_pp_a"],
+           1e6 * SENSE_TAUS[-1], FILTER_BANDWIDTHS[-1], 1e6 * SENSE_TAUS[-1],
+           fast[0]["ripple_pp_a"], fast[-1]["ripple_pp_a"]), width=92))
     return "\n".join(lines)
