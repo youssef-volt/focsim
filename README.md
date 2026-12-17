@@ -1073,6 +1073,8 @@ the d axis, and asks the same car whether both references come back:
 ```bash
 python3 -m focsim fieldweakening --motor 5065-hub --sim-hold
 ```
+
+```
 | electrical frequency | id the drive needs | id error | q error | voltage used |
 | --- | --- | --- | --- | --- |
 | 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 61% |
@@ -1090,27 +1092,6 @@ The solver puts the ceiling at 2273 Hz, 52% above the 1497 Hz base speed. The lo
 both references to 1590 Hz, 70% of the solver's ceiling and 6% above base speed, so field
 weakening at this drive's bus is worth a fraction of what the equations promise once a
 controller is behind it. It is not a gain problem - the ceiling moves by 62 Hz across a 3x
-range of current bandwidth - but it is not simply the bus running out either: the first
-point that lets go uses 80% of the bus, not 100%, so something else is also at work there
-and this table does not say what.
-```
-| electrical frequency | id the drive needs | id error | q error | voltage used |
-| --- | --- | --- | --- | --- |
-| 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 61% |
-| 1818 Hz (80% of the ceiling) | -4.45 A | -0.79 A | +4.07 A, lost | 80% |
-| 2045 Hz (90% of the ceiling) | -6.78 A | -0.91 A | +4.60 A, lost | 90% |
-| 2273 Hz (100% of the ceiling) | -8.66 A | -1.01 A | +4.84 A, lost | 100% |
-
-| current bandwidth | holds both to | of the solver's ceiling |
-| --- | --- | --- |
-| 1000 Hz | 1520 Hz | 67% |
-| 2000 Hz | 1524 Hz | 67% |
-| 3000 Hz | 1529 Hz | 67% |
-
-The solver puts the ceiling at 2273 Hz, 52% above the 1497 Hz base speed. The loop holds
-both references to 1520 Hz, 67% of the solver's ceiling and 1% above base speed, so field
-weakening at this drive's bus is worth a fraction of what the equations promise once a
-controller is behind it. It is not a gain problem - the ceiling moves by 10 Hz across a 3x
 range of current bandwidth - but it is not simply the bus running out either: the first
 point that lets go uses 80% of the bus, not 100%, so something else is also at work there
 and this table does not say what.
