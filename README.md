@@ -1116,7 +1116,7 @@ What the block cannot say is what does buy the ceiling back. The loop's last two
 failure is not the bus arriving; what they do not say is which part of the loop's behaviour above
 base speed costs the volts, and this run does not isolate it: a decoupled PI with a fixed id
 reference is one strategy, and feedforward timing, a saturating inductance and an id reference that
-moves with the error are all untested here. Read the 1% as one motor at one current with this
+moves with the error are all untested here. Read the 6% as one motor at one current with this
 controller, not as a limit of field weakening in general.
 
 ## Tuning from a measurement
