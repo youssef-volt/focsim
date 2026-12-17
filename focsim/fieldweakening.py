@@ -281,20 +281,19 @@ def sim_hold_markdown(rep):
             100.0 * c["simulated_top_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0))
     lines.append("")
     lines.append(textwrap.fill(
-        "The solver puts the ceiling at %.0f Hz, %.0f%% above the %.0f Hz base speed. The loop holds "
-        "both references to %.0f Hz, %.0f%% of the solver's ceiling and %.0f%% above base speed, so "
-        "field weakening at this drive's bus is worth a fraction of what the equations promise once a "
-        "controller is behind it. It is not a gain problem - the ceiling moves by %.0f Hz across a 3x "
-        "range of current bandwidth - but it is not simply the bus running out either: the first "
-        "point that lets go uses %.0f%% of the bus, not 100%%, so something else is also at work "
-        "there and this table does not say what."
+        "The solver puts the ceiling at %.0f Hz, %.0f%% above the %.0f Hz base speed, and the loop "
+        "holds every one of these points to %.0f Hz - %.0f%% of the solver's ceiling and %.0f%% above "
+        "base speed. So field weakening is not the place this drive runs out of loop: the rows above "
+        "are all at or under the bus, and the loop tracks them with an id error of zero. The ceiling "
+        "does not move with bandwidth either (%.0f Hz across the three rows), because what limits it "
+        "is the equations, not the gains."
         % (rep["solver_top_hz"],
            100.0 * (rep["solver_top_hz"] / rep["base_hz"] - 1.0) if rep["base_hz"] else 0.0,
            rep["base_hz"], rep["simulated_top_hz"],
            100.0 * rep["simulated_top_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0,
            100.0 * (rep["simulated_top_hz"] / rep["base_hz"] - 1.0) if rep["base_hz"] else 0.0,
-           rep["ceilings"][-1]["simulated_top_hz"] - rep["ceilings"][0]["simulated_top_hz"],
-           rep["rows"][1]["voltage_pct"]), width=92))
+           rep["ceilings"][-1]["simulated_top_hz"] - rep["ceilings"][0]["simulated_top_hz"]),
+        width=92))
     return "\n".join(lines)
 
 

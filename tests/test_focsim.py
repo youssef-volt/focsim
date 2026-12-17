@@ -1008,9 +1008,11 @@ check("heat takes the bandwidth the bus can fund, and at 80 C there is none left
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # what a controller does with the field-weakening ceiling: the solver's point, handed to a PI
 _hold = fw.sim_hold(motor_mod.get("5065-hub"), iq_a=5.0)
-check("a controller holds less of the solver's field-weakening ceiling than the equations allow",
-      _hold["base_hz"] < _hold["simulated_top_hz"] < _hold["solver_top_hz"],
+check("a controller holds the solver's field-weakening ceiling, once the d integrator is free",
+      _hold["base_hz"] < _hold["solver_top_hz"] <= _hold["simulated_top_hz"] * 1.01,
       (round(_hold["base_hz"]), round(_hold["simulated_top_hz"]), round(_hold["solver_top_hz"])))
+check("the trap the anti-windup caused is gone: the d axis reaches the id that unloads the q axis",
+      abs(fw.sim_hold(motor_mod.get("5065-hub"), iq_a=5.0, fractions=(0.8,))["rows"][0]["id_error_a"]) < 0.05)
 check("the id a drive needs is nothing below base speed and negative above it",
       fw.id_that_fits(motor_mod.get("5065-hub"), 5.0, 2 * math.pi * _hold["base_hz"] * 0.8) == 0.0
       and fw.id_that_fits(motor_mod.get("5065-hub"), 5.0,

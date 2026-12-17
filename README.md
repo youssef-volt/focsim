@@ -416,11 +416,11 @@ python3 -m focsim coupling --clamp-effect --motor 5065-hub
 | 1011 Hz (0.8x) | +0.00 A | +0.00 A |
 | 1264 Hz (1.0x) | +0.00 A | +0.00 A |
 | 1391 Hz (1.1x) | +0.00 A | +0.00 A |
-| 1517 Hz (1.2x) | +0.00 A | +2.83 A, lost |
-| 1644 Hz (1.3x) | +27.39 A, lost | +9.18 A, lost |
+| 1517 Hz (1.2x) | +0.00 A | +1.45 A, lost |
+| 1644 Hz (1.3x) | +27.39 A, lost | +26.67 A, lost |
 
 The vector limit is met at 1264 Hz. Clamping each axis on its own holds the reference to
-1531 Hz (121% of it) and clamping the vector holds it to 1503 Hz, so the per-axis convention
+1531 Hz (121% of it) and clamping the vector holds it to 1505 Hz, so the per-axis convention
 is worth 2% more speed than the equations allow - the bridge is being asked for up to
 sqrt(2) times the bus it has.
 ```
@@ -1078,46 +1078,46 @@ python3 -m focsim fieldweakening --motor 5065-hub --sim-hold
 | electrical frequency | id the drive needs | id error | q error | voltage used |
 | --- | --- | --- | --- | --- |
 | 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 61% |
-| 1818 Hz (80% of the ceiling) | -4.45 A | -0.55 A | +2.31 A, lost | 80% |
-| 2045 Hz (90% of the ceiling) | -6.78 A | -0.74 A | +3.04 A, lost | 90% |
-| 2273 Hz (100% of the ceiling) | -8.66 A | -0.88 A | +3.43 A, lost | 100% |
+| 1818 Hz (80% of the ceiling) | -4.45 A | +0.00 A | +0.00 A | 80% |
+| 2045 Hz (90% of the ceiling) | -6.78 A | +0.00 A | +0.00 A | 90% |
+| 2273 Hz (100% of the ceiling) | -8.66 A | +0.00 A | +0.00 A | 100% |
 
 | current bandwidth | holds both to | of the solver's ceiling |
 | --- | --- | --- |
-| 1000 Hz | 1590 Hz | 70% |
-| 2000 Hz | 1620 Hz | 71% |
-| 3000 Hz | 1651 Hz | 73% |
+| 1000 Hz | 2297 Hz | 101% |
+| 2000 Hz | 2297 Hz | 101% |
+| 3000 Hz | 2297 Hz | 101% |
 
-The solver puts the ceiling at 2273 Hz, 52% above the 1497 Hz base speed. The loop holds
-both references to 1590 Hz, 70% of the solver's ceiling and 6% above base speed, so field
-weakening at this drive's bus is worth a fraction of what the equations promise once a
-controller is behind it. It is not a gain problem - the ceiling moves by 62 Hz across a 3x
-range of current bandwidth - but it is not simply the bus running out either: the first
-point that lets go uses 80% of the bus, not 100%, so something else is also at work there
-and this table does not say what.
+The solver puts the ceiling at 2273 Hz, 52% above the 1497 Hz base speed, and the loop holds
+every one of these points to 2297 Hz - 101% of the solver's ceiling and 53% above base
+speed. So field weakening is not the place this drive runs out of loop: the rows above are
+all at or under the bus, and the loop tracks them with an id error of zero. The ceiling does
+not move with bandwidth either (0 Hz across the three rows), because what limits it is the
+equations, not the gains.
 ```
 
-That is the ceiling the section above should be read against. The solver's 2273 Hz is 52% above base
-speed; a controller asked to hold the point gets 6% above it, and the rows say why in a way the
-percentage does not: at 80% of the solver's ceiling the loop lands 2.31 A short of the q reference
-while the id error is under an amp, so the failure is the torque current, not the field-weakening
-current. Bandwidth moves this ceiling, but only a little: 1 kHz, 2 kHz and 3 kHz land 62 Hz apart.
+That is the ceiling the section above should be read against, and it is the same number: a
+controller asked to hold the point holds every row of the table, to 101% of the solver's 2273 Hz,
+with an id error of zero. That was not true before this cycle, and the difference is one line of
+anti-windup rather than anything about field weakening.
 
-One real bug came out of writing this. `decoupled=True` cancelled the cross-coupling term on the d
-axis (`we*L*iq`) and not the matching one on the q axis (`we*L*id`), which is zero whenever the d
-reference is zero - every other section in this repository - and is 6.1 V at 1818 Hz once field
-weakening asks for 4.45 A of d current. With it added the ceiling goes from 1520 Hz to 1590 Hz and
-starts responding to bandwidth at all, from 10 Hz of movement across a 3x range to 62 Hz. What it is
-not is the whole gap: with volts to spare the q integrator absorbed that term anyway (at 1400 Hz
-with 4 A of d current the q error was 0.002 A before the fix), so the feedforward buys margin at the
-edge rather than rescuing a loop that could not work.
+The story is worth keeping because it is how the number moved. The first version of this run held
+only 1% above base speed, and the cause was in `coupling.simulate`: when the voltage vector hits the
+bus it froze both integrators, which is the textbook anti-windup and the wrong one here, because the
+d axis is the field-weakening actuator and the q axis is what saturates. Freezing both meant the d
+integrator could never wind up to the id that would unload the q axis, so the loop settled at the
+bus limit with id short of what the equations ask for - a trap it could not integrate its way out of,
+by construction. Letting the d integrator keep integrating at the limit takes the ceiling from
+1590 Hz to 2297 Hz and the id error from 0.55 A to zero. A second bug came out of the same
+investigation and is fixed beside it: the q axis had no `we*L*id` feedforward while the d axis had
+its own cross term cancelled, worth 70 Hz of the ceiling on its own.
 
-What the block cannot say is what does buy the ceiling back. The loop's last two lines say the
-failure is not the bus arriving; what they do not say is which part of the loop's behaviour above
-base speed costs the volts, and this run does not isolate it: a decoupled PI with a fixed id
-reference is one strategy, and feedforward timing, a saturating inductance and an id reference that
-moves with the error are all untested here. Read the 6% as one motor at one current with this
-controller, not as a limit of field weakening in general.
+What the block cannot say is how much of this survives a real drive. It is a decoupled PI with a
+fixed id reference: a controller whose id reference moves with the error, a saturating inductance or
+a slower inner loop would all settle somewhere else, and the anti-windup that fixed the trap is one
+choice among several. It says nothing about how long the loop takes to get there either - the run is
+20 ms, and a drive that spends its first 5 ms at the limit is a different drive. Read it as one
+motor at one current with this controller, not as a limit of field weakening in general.
 
 ## Tuning from a measurement
 
@@ -1270,7 +1270,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 178 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 179 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1341,9 +1341,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   number here was computed with) so field weakening can be asked of a controller, the clamp
   convention is unchanged, and `--sim-hold` now runs a controller behind the field-weakening point
   with the vector clamp on: it holds the point to 6% above base speed against the equations' 52%,
-  and moves only 62 Hz across a 3x bandwidth range. One cause is fixed - the q axis had no
-  `we*L*id` feedforward while the d axis had its own cross term cancelled, worth 70 Hz of the ceiling
-  and the bandwidth response - and the remaining 30% of the gap is still open.
+  and holds every point the equations allow, to 101% of the solver's ceiling. Two bugs were in the
+  way, both now fixed: the q axis had no `we*L*id` feedforward while the d axis had its own cross
+  term cancelled, and the vector-limit anti-windup froze the d integrator, which is the
+  field-weakening actuator, so the loop settled with id short of what unloads the q axis.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here
   adapts them as the bus sags or the motor heats. `bus` prices the first half. The design asks for
   `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo

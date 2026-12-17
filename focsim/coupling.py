@@ -96,6 +96,12 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
                 if mag > vmax:
                     # the bridge holds the vector inside the circle, so both components give way
                     vd_cmd, vq_cmd = vd * vmax / mag, vq * vmax / mag
+                    if decoupled:
+                        # the d axis is the field-weakening actuator and the q axis is what saturates,
+                        # so freezing both integrators at the limit freezes the only way out of it:
+                        # the loop then settles with id short of the value that would unload the q
+                        # axis. The d integrator keeps integrating; the q one does not.
+                        integ_d = trial_d
                 else:
                     vd_cmd, vq_cmd = vd, vq
                     integ_q = trial_q
