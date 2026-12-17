@@ -239,26 +239,29 @@ python3 -m focsim adapt --hot
 
 ```
 Current loop designed at 700 Hz on the winding at 20 C, then run on the same winding at 20, 80, 120
-C. Cold gains are the design's, unchanged; hot gains are the same rule with that temperature's
-resistance. Copper's coefficient is assumed at 0.0039 per K.
+C. Cold gains are the design's, unchanged; hot gains are the same rule at that temperature's
+resistance. Copper is assumed at 0.0039 per K and the magnets at -0.0012 per K, both handbook
+numbers rather than measurements.
 
-| winding | R | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |
-| --- | --- | --- | --- | --- | --- |
-| 20 C | 800.0 mOhm | 1.00x | 9.5 V | 600 us | 600 us |
-| 80 C | 987.2 mOhm | 1.23x | 10.4 V | 750 us | 550 us |
-| 120 C | 1112.0 mOhm | 1.39x | 11.1 V | 800 us | 550 us |
+| winding | R | Ke | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |
+| --- | --- | --- | --- | --- | --- | --- |
+| 20 C | 800.0 mOhm | 1.00x | 1.00x | 12.0 V | 750 us | 750 us |
+| 80 C | 987.2 mOhm | 0.93x | 1.23x | 12.8 V | 1050 us | 950 us |
+| 120 C | 1112.0 mOhm | 0.88x | 1.39x | 13.3 V | not within 6 ms | not within 6 ms |
 ```
 
-On the servo, which is the motor whose loop is already short of volts, heat costs the loop a third of
-its speed: 600 us of rise at 20 C, 800 us at 120 C with the cold gains, and 550 us if the gains are
-redesigned at the hot resistance. That last number is faster than the cold design managed on a cold
-winding, which is the larger integral more than paying for the slower plant - so a drive that
-schedules on temperature does not merely recover what the heat took, it ends up quicker than a cold
-one, for as long as the bus can still fund the swing. The volts the design asks for rise with the same heat,
-9.5 V to 11.1 V against a bus that has 6.9 V, which is why the redesigned loop is fast in simulation
-and would be voltage-bound on the real thing. On the drone the same heat is nearly invisible: 200 us
-to 250 us with the cold gains, because that loop has volts to spare and its integral was never the
-thing holding it back.
+Heat is two effects pulling opposite ways, and the table runs at 2000 rpm because at standstill the
+second one is invisible. The resistance rises, which costs volts and slows the integral. The magnets
+weaken, which *reduces* the back-EMF the loop has to overcome, and at speed that is worth more than
+the resistance costs. Set the magnet coefficient to zero and the same run asks 13.6 V at 120 C instead
+of 13.3 V, and at 80 C its rise time goes from 1050 us to 1550 us: the weaker magnets hand the loop
+back a third of the volts the resistance took. Heat is therefore not simply bad for a current loop -
+it is bad for the integral and good for the headroom, and which one wins depends on the speed.
+
+At 120 C with the cold gains the step does not reach 90% inside the 6 ms window at all, on either
+model: at that temperature and that speed the bus is in charge, not the loop. Redesigning at the hot
+resistance is what keeps the loop from being worse than it has to be, and at 80 C that is worth 100 us
+(950 against 1050).
 
 What the table cannot say is what the winding's temperature actually is. Nothing here measures or
 models heat: the temperatures are inputs, the coefficient is a handbook number for copper, and a real
@@ -1194,7 +1197,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 171 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 173 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

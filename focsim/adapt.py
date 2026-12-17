@@ -94,19 +94,26 @@ def to_markdown(rep, motor_name=None, t_end=0.006):
 #: loop, and it moves it by 40% between a cold bench and a hot one.
 ALPHA_COPPER = 0.0039
 
+#: how much the magnets weaken with heat, per K. Assumed: NdFeB loses about 0.12% of its remanence
+#: per kelvin, and that shows up as a falling back-EMF constant. It pushes the other way from the
+#: resistance - less back-EMF is less volts to overcome - and it costs torque per amp, which a current
+#: loop cannot see at all.
+KE_ALPHA_PER_K = -0.0012
+
 #: winding temperatures to report, degrees C. The first is the bench the parameters were written on.
 TEMPS = (20.0, 80.0, 120.0)
 
 
-def hot_motor(motor, temp_c, ref_c=20.0, alpha=ALPHA_COPPER):
-    """The same winding at a higher temperature: only R moves."""
+def hot_motor(motor, temp_c, ref_c=20.0, alpha=ALPHA_COPPER, ke_alpha=KE_ALPHA_PER_K):
+    """The same winding at a higher temperature: R rises, and the magnets weaken."""
     out = dict(motor)
     out["R"] = motor["R"] * (1.0 + alpha * (temp_c - ref_c))
+    out["ke"] = motor["ke"] * (1.0 + ke_alpha * (temp_c - ref_c))
     return out
 
 
 def hot_sweep(motor, temps=TEMPS, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, t_end=0.006,
-              fsw=20000.0):
+              fsw=20000.0, ke_alpha=KE_ALPHA_PER_K):
     """The loop designed cold, and the loop designed at each temperature, on the hot winding.
 
     The design rule's integral gain is ``Ki = R*wc``, so a winding that is 40% hotter gets an
@@ -117,10 +124,11 @@ def hot_sweep(motor, temps=TEMPS, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, t_end=0
     cold = loops.current_pi(motor, bandwidth_hz)
     rows = []
     for temp in temps:
-        plant = hot_motor(motor, temp)
+        plant = hot_motor(motor, temp, ke_alpha=ke_alpha)
         hot = loops.current_pi(plant, bandwidth_hz)
         need = sim.headroom_requirement(plant, bandwidth_hz, i_ref, wm=wm)
         row = {"temp_c": temp, "R_ohm": plant["R"], "ki_ratio": hot["Ki"] / cold["Ki"],
+               "ke_ratio": plant["ke"] / motor["ke"], "torque_per_amp": plant["ke"] / motor["ke"],
                "v_required": need["v_required"], "vmax": need["vmax"],
                "voltage_bound": need["v_required"] > need["vmax"], "rows": {}}
         for tag, g in (("cold", cold), ("hot", hot)):
@@ -136,19 +144,20 @@ def hot_sweep(motor, temps=TEMPS, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, t_end=0
 def hot_markdown(rep, motor_name=None, t_end=0.006):
     lines = [textwrap.fill(
         "Current loop designed at %.0f Hz on the winding at 20 C, then run on the same winding at %s "
-        "C. Cold gains are the design's, unchanged; hot gains are the same rule with that "
-        "temperature's resistance. Copper's coefficient is assumed at %.4f per K."
-        % (rep["design_hz"], ", ".join("%.0f" % r["temp_c"] for r in rep["rows"]), rep["alpha"]),
-        width=100), "",
-        "| winding | R | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |",
-        "| --- | --- | --- | --- | --- | --- |"]
+        "C. Cold gains are the design's, unchanged; hot gains are the same rule at that temperature's "
+        "resistance. Copper is assumed at %.4f per K and the magnets at %.4f per K, both handbook "
+        "numbers rather than measurements."
+        % (rep["design_hz"], ", ".join("%.0f" % r["temp_c"] for r in rep["rows"]), rep["alpha"],
+           KE_ALPHA_PER_K), width=100), "",
+        "| winding | R | Ke | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |",
+        "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in rep["rows"]:
         cells = []
         for tag in ("cold", "hot"):
             row = r["rows"][tag]
             cells.append("%.0f us" % (1e6 * row["rise_s"]) if row["rise_s"] is not None
                          else "not within %.0f ms" % (1e3 * t_end))
-        lines.append("| %.0f C | %.1f mOhm | %.2fx | %.1f V | %s | %s |"
-                     % (r["temp_c"], 1e3 * r["R_ohm"], r["ki_ratio"], r["v_required"],
-                        cells[0], cells[1]))
+        lines.append("| %.0f C | %.1f mOhm | %.2fx | %.2fx | %.1f V | %s | %s |"
+                     % (r["temp_c"], 1e3 * r["R_ohm"], r["ke_ratio"], r["ki_ratio"],
+                        r["v_required"], cells[0], cells[1]))
     return "\n".join(lines)

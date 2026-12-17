@@ -497,8 +497,10 @@ def cmd_adapt(args):
     """The fixed design and a scheduled one at the same sagged bus."""
     mo = motor_mod.get(args.motor)
     if args.hot:
+        wm = args.speed_rpm * 2.0 * 3.141592653589793 / 60.0
+        kw = {} if args.ke_alpha is None else {"ke_alpha": args.ke_alpha}
         rep = adapt.hot_sweep(mo, temps=tuple(args.temps), bandwidth_hz=args.bandwidth,
-                              i_ref=args.current, t_end=args.t_end)
+                              i_ref=args.current, wm=wm, t_end=args.t_end, **kw)
         if args.json:
             print(json.dumps(rep, indent=1))
             return rep
@@ -765,6 +767,11 @@ def build_parser():
     ad.add_argument("--bandwidth", type=float, default=700.0)
     ad.add_argument("--buses", type=float, nargs="+", default=list(adapt.BUSES))
     ad.add_argument("--current", type=float, default=5.0)
+    ad.add_argument("--ke-alpha", type=float, default=None,
+                    help="magnet coefficient per K; 0 isolates the resistance")
+    ad.add_argument("--speed-rpm", type=float, default=0.0,
+                    help="mechanical speed for the hot sweep, rpm: at standstill the magnets' effect "
+                         "is invisible because ke*wm is zero")
     ad.add_argument("--hot", action="store_true",
                     help="the same loop on a winding that is hotter, where R has moved")
     ad.add_argument("--temps", type=float, nargs="+", default=list(adapt.TEMPS),
