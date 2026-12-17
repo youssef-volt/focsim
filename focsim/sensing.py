@@ -13,6 +13,8 @@ how much ripple".
 The noise level is **assumed**, not measured: 0.3 A rms, roughly 3% of a 10 A range, which is
 plausible for a shunt amplifier and is not a number from any part in this repository.
 """
+import textwrap
+
 from . import loops, metrics, sim
 
 #: assumed rms current-sense noise, A
@@ -119,12 +121,13 @@ def noise_sweep(motor, bandwidth_hz=700.0, noises=NOISE_SWEEP, filters=NOISE_SWE
 def noise_sweep_markdown(rep, motor_name=None):
     """The sweep as a table: one row per assumed noise level, one column per filter."""
     filters = rep["filters"]
-    head = ("Sense noise assumed at %s A rms, %s at %.0f Hz, %d Hz switching, two control periods "
-            "of delay. The design is the same in every row and each row is a different noise draw, "
-            "so the ratio column is the one to read: it is what a wrong guess about the noise level "
-            "would and would not move."
-            % (", ".join("%.1f" % r["noise_a"] for r in rep["rows"]), motor_name or "the motor",
-               rep["bandwidth_hz"], 20000.0))
+    head = textwrap.fill(
+        "Sense noise assumed at %s A rms, %s at %.0f Hz, %d Hz switching, two control periods of "
+        "delay. The design is the same in every row and each row is a different noise draw, so the "
+        "ratio column is the one to read: it is what a wrong guess about the noise level would and "
+        "would not move."
+        % (", ".join("%.1f" % r["noise_a"] for r in rep["rows"]), motor_name or "the motor",
+           rep["bandwidth_hz"], 20000.0), width=100)
     lines = [head, "",
              "| noise (A rms) | " + " | ".join("none" if f is None else "%.0f Hz" % f
                                                for f in filters) + " | ripple / noise | order |",

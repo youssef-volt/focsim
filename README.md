@@ -477,7 +477,10 @@ python3 -m focsim sensing --noise-sweep
 ```
 
 ```
-Sense noise assumed at 0.1, 0.2, 0.3, 0.6, 1.0 A rms, 2207-drone at 700 Hz, 20000 Hz switching, two control periods of delay. The design is the same in every row and each row is a different noise draw, so the ratio column is the one to read: it is what a wrong guess about the noise level would and would not move.
+Sense noise assumed at 0.1, 0.2, 0.3, 0.6, 1.0 A rms, 2207-drone at 700 Hz, 20000 Hz switching, two
+control periods of delay. The design is the same in every row and each row is a different noise
+draw, so the ratio column is the one to read: it is what a wrong guess about the noise level would
+and would not move.
 
 | noise (A rms) | none | 2000 Hz | 1000 Hz | ripple / noise | order |
 | --- | --- | --- | --- | --- | --- |
