@@ -1021,7 +1021,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 157 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 159 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1081,6 +1081,16 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   and an encoder's interpolation are absent, so the real loop is still a little worse than this one.
   The delay is a transport delay on the measurement, not a model of how a particular sensor produces
   it.
+- **The simulated inverter clamps each axis, not the vector.** `coupling.simulate` limits |vd| and
+  |vq| to vmax separately, so a run can sit at up to sqrt(2) times the bus that the dq equations
+  allow, and it does: with the q axis asked for 5 A it holds that reference to 1531 Hz on the 5065
+  against the 1264 Hz the vector limit allows (121%), to 1747 Hz against 1367 Hz on the drone (128%),
+  and to 177 Hz against 110 Hz on the servo (161%). Every steady-state section in this README uses
+  the vector limit, so those numbers are the conservative ones and the simulations are the
+  optimistic ones. The d axis takes a reference now (`id_ref_a`, default zero, which is what every
+  number here was computed with) so field weakening can be asked of a controller, but the clamp
+  convention is unchanged and is the thing to fix before believing a simulated field-weakening
+  result.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here
   adapts them as the bus sags or the motor heats. `bus` prices the first half. The design asks for
   `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo

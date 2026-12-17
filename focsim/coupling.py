@@ -36,8 +36,15 @@ def steady_state_d_current(motor, iq, we_rad_s):
 
 
 def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.0,
-             substeps=40, decoupled=False, vmax=None, bemf_feedforward=True):
-    """Both axes, one q-axis PI designed by the single-axis method, optional decoupling."""
+             substeps=40, decoupled=False, vmax=None, bemf_feedforward=True, id_ref_a=0.0):
+    """Both axes, one q-axis PI designed by the single-axis method, optional decoupling.
+
+    ``id_ref_a`` is what the d-axis PI is asked to hold. Zero is the usual command and every number
+    published before this existed. A negative value is field weakening: the d axis is asked to cancel
+    part of the magnet flux, and whether the loop can actually hold that current at that speed is a
+    different question from whether the steady-state equations allow it - at the top of the range the
+    bus is spent, and a PI with no volts left cannot track anything.
+    """
     Ts = 1.0 / fsw
     dt = Ts / substeps
     we = 2 * math.pi * we_hz
@@ -57,7 +64,7 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
         if k % substeps == 0:
             # controller update, zero-order hold
             if decoupled:
-                err_d = 0.0 - id_c
+                err_d = id_ref_a - id_c
                 trial_d = integ_d + iq_pi["Ki"] * Ts * err_d
                 vd = iq_pi["Kp"] * err_d + trial_d - we * L * iq_c
                 vd_cmd = max(-vmax, min(vmax, vd))
@@ -84,7 +91,7 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
     # so a run shorter than that would otherwise report a state up to 100 us before its own end
     last = {"id": id_c, "iq": iq_c}
     peak_v = max(max(abs(p["vd"]), abs(p["vq"])) for p in trace) if trace else 0.0
-    return {"trace": trace, "id_final": last["id"], "iq_final": last["iq"],
+    return {"trace": trace, "id_final": last["id"], "iq_final": last["iq"], "id_ref_a": id_ref_a,
             "iq_error": iq_ref - last["iq"], "we_hz": we_hz, "decoupled": decoupled,
             "peak_voltage_v": peak_v, "voltage_limited": peak_v >= vmax - 1e-9,
             "integ_d": integ_d}

@@ -868,6 +868,19 @@ check("the diode drop is small everywhere, and smaller than the dead time at the
       "range %+.0f to %+.0f mA" % (min(r["change_ma"] for r in _sw["device"]),
                                    max(r["change_ma"] for r in _sw["device"])))
 
+# the d axis takes a reference now, and the simulated inverter clamps each axis rather than the vector
+_idref = coupling.simulate(motor_mod.get("5065-hub"), 700.0, iq_ref=5.0, we_hz=600.0, t_end=0.02,
+                           decoupled=True, id_ref_a=-3.0)
+check("the d-axis PI holds the reference it is given",
+      abs(_idref["id_final"] + 3.0) < 0.15, "held %+.2f A of -3" % _idref["id_final"])
+_ana = coupling.max_electrical_hz(motor_mod.get("5065-hub"), 5.0)
+_over = coupling.simulate(motor_mod.get("5065-hub"), 700.0, iq_ref=5.0, we_hz=1.2 * _ana,
+                          t_end=0.02, decoupled=True)
+check("and the simulated inverter clamps each axis, not the vector, which is why it holds above the "
+      "vector limit",
+      abs(_over["iq_error"]) < 0.5,
+      "iq error %+.2f A at 1.2x the %.0f Hz vector limit" % (_over["iq_error"], _ana))
+
 # saturation: a knee on the inductance takes gain away, and leaves the rest of the answer standing
 _eff = fw.saturation_effect(motor_mod.get("5065-hub"), iq_a=5.0, imax_a=10.0)
 _sat_rows = _eff["rows"]
