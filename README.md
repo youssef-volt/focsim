@@ -251,8 +251,10 @@ resistance. Copper's coefficient is assumed at 0.0039 per K.
 
 On the servo, which is the motor whose loop is already short of volts, heat costs the loop a third of
 its speed: 600 us of rise at 20 C, 800 us at 120 C with the cold gains, and 550 us if the gains are
-redesigned at the hot resistance - so the schedule gives back more than the heat took, and still does
-not give back the design's original 700 Hz. The volts the design asks for rise with the same heat,
+redesigned at the hot resistance. That last number is faster than the cold design managed on a cold
+winding, which is the larger integral more than paying for the slower plant - so a drive that
+schedules on temperature does not merely recover what the heat took, it ends up quicker than a cold
+one, for as long as the bus can still fund the swing. The volts the design asks for rise with the same heat,
 9.5 V to 11.1 V against a bus that has 6.9 V, which is why the redesigned loop is fast in simulation
 and would be voltage-bound on the real thing. On the drone the same heat is nearly invisible: 200 us
 to 250 us with the cold gains, because that loop has volts to spare and its integral was never the
