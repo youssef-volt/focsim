@@ -1011,6 +1011,10 @@ _hold = fw.sim_hold(motor_mod.get("5065-hub"), iq_a=5.0)
 check("a controller holds the solver's field-weakening ceiling, once the d integrator is free",
       _hold["base_hz"] < _hold["solver_top_hz"] <= _hold["simulated_top_hz"] * 1.01,
       (round(_hold["base_hz"]), round(_hold["simulated_top_hz"]), round(_hold["solver_top_hz"])))
+_settle = [r["settle_s"] for r in fw.sim_hold(motor_mod.get("5065-hub"), iq_a=5.0)["rows"]]
+check("the loop reaches every field-weakening point inside the run, and the last one takes longest",
+      all(0.0 < x < 0.01 for x in _settle) and _settle[-1] > _settle[0],
+      [round(1e3 * x, 1) for x in _settle])
 check("the trap the anti-windup caused is gone: the d axis reaches the id that unloads the q axis",
       abs(fw.sim_hold(motor_mod.get("5065-hub"), iq_a=5.0, fractions=(0.8,))["rows"][0]["id_error_a"]) < 0.05)
 check("the id a drive needs is nothing below base speed and negative above it",

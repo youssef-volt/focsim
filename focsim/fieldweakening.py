@@ -207,6 +207,9 @@ def sweep(motor, iq_a=5.0, imax_a=IMAX_A, vmax=None, fractions=None):
 #: how far off a reference still counts as held, A. The same tolerance `coupling.clamp_effect` uses.
 HOLD_TOL_A = 0.5
 
+#: how far from the reference still counts as settled, as a fraction of it
+SETTLE_TOL_FRAC = 0.10
+
 
 def sim_hold(motor, iq_a=5.0, bandwidth_hz=1000.0, imax_a=IMAX_A, vmax=None, t_end=0.02,
              tol_a=HOLD_TOL_A, fractions=(0.6, 0.8, 0.9, 1.0),
@@ -230,9 +233,21 @@ def sim_hold(motor, iq_a=5.0, bandwidth_hz=1000.0, imax_a=IMAX_A, vmax=None, t_e
         need = id_that_fits(motor, iq_a, 2.0 * math.pi * hz, imax_a, vmax)
         r = coupling.simulate(motor, bandwidth_hz, iq_ref=iq_a, we_hz=hz, t_end=t_end,
                               decoupled=True, vmax=vmax, id_ref_a=need, vector_limit=True)
+        # how long the loop takes to get there: the last time in the trace that either axis was more
+        # than 10% of the reference away. A drive that reaches the point in the last millisecond of a
+        # 20 ms run has not reached it in any useful sense, and the table said nothing about that.
+        # the tolerance is a fraction of each reference, with an absolute floor for the d axis
+        # because below base speed its reference is exactly zero and a fraction of zero is zero
+        tol_d = max(SETTLE_TOL_FRAC * abs(need), 0.05)
+        tol_q = SETTLE_TOL_FRAC * iq_a
+        settle = 0.0
+        for p in r["trace"]:
+            if abs(need - p["id"]) > tol_d or abs(iq_a - p["iq"]) > tol_q:
+                settle = p["t"]
         return {"we_hz": hz, "minimising_id_a": pt["id_a"], "needed_id_a": need,
                 "voltage_pct": pt["voltage_pct"],
                 "id_error_a": need - r["id_final"], "iq_error_a": r["iq_error"],
+                "settle_s": settle,
                 "holds": abs(need - r["id_final"]) <= tol_a and abs(r["iq_error"]) <= tol_a}
 
     rows = [run(solver_top * f) for f in fractions]
@@ -265,13 +280,16 @@ def sim_hold(motor, iq_a=5.0, bandwidth_hz=1000.0, imax_a=IMAX_A, vmax=None, t_e
 
 
 def sim_hold_markdown(rep):
-    lines = ["| electrical frequency | id the drive needs | id error | q error | voltage used |",
-             "| --- | --- | --- | --- | --- |"]
+    lines = ["| electrical frequency | id the drive needs | id error | q error | settled after "
+             "| voltage used |",
+             "| --- | --- | --- | --- | --- | --- |"]
     for r in rep["rows"]:
-        lines.append("| %.0f Hz (%.0f%% of the ceiling) | %+.2f A | %+.2f A | %+.2f A%s | %.0f%% |" % (
-            r["we_hz"], 100.0 * r["we_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0,
-            r["needed_id_a"], r["id_error_a"], r["iq_error_a"],
-            "" if r["holds"] else ", lost", r["voltage_pct"]))
+        lines.append("| %.0f Hz (%.0f%% of the ceiling) | %+.2f A | %+.2f A | %+.2f A%s | %.1f ms "
+                     "| %.0f%% |" % (
+                         r["we_hz"],
+                         100.0 * r["we_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0,
+                         r["needed_id_a"], r["id_error_a"], r["iq_error_a"],
+                         "" if r["holds"] else ", lost", 1e3 * r["settle_s"], r["voltage_pct"]))
     lines.append("")
     lines.append("| current bandwidth | holds both to | of the solver's ceiling |")
     lines.append("| --- | --- | --- |")

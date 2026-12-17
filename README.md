@@ -1075,12 +1075,12 @@ python3 -m focsim fieldweakening --motor 5065-hub --sim-hold
 ```
 
 ```
-| electrical frequency | id the drive needs | id error | q error | voltage used |
-| --- | --- | --- | --- | --- |
-| 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 61% |
-| 1818 Hz (80% of the ceiling) | -4.45 A | +0.00 A | +0.00 A | 80% |
-| 2045 Hz (90% of the ceiling) | -6.78 A | +0.00 A | +0.00 A | 90% |
-| 2273 Hz (100% of the ceiling) | -8.66 A | +0.00 A | +0.00 A | 100% |
+| electrical frequency | id the drive needs | id error | q error | settled after | voltage used |
+| --- | --- | --- | --- | --- | --- |
+| 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 0.5 ms | 61% |
+| 1818 Hz (80% of the ceiling) | -4.45 A | +0.00 A | +0.00 A | 2.1 ms | 80% |
+| 2045 Hz (90% of the ceiling) | -6.78 A | +0.00 A | +0.00 A | 2.3 ms | 90% |
+| 2273 Hz (100% of the ceiling) | -8.66 A | +0.00 A | +0.00 A | 2.5 ms | 100% |
 
 | current bandwidth | holds both to | of the solver's ceiling |
 | --- | --- | --- |
@@ -1112,12 +1112,18 @@ by construction. Letting the d integrator keep integrating at the limit takes th
 investigation and is fixed beside it: the q axis had no `we*L*id` feedforward while the d axis had
 its own cross term cancelled, worth 70 Hz of the ceiling on its own.
 
+The last column is the one the previous version of this block could not answer: how long the loop
+takes to get there. Below base speed it is half a millisecond; at the solver's ceiling it is 2.5 ms,
+so a tenth of the 20 ms run goes into reaching the point and the rest is the loop sitting on it. A
+drive that took the whole run to arrive would hold the same steady state and be useless, which is why
+the number belongs beside the error rather than in a footnote.
+
 What the block cannot say is how much of this survives a real drive. It is a decoupled PI with a
 fixed id reference: a controller whose id reference moves with the error, a saturating inductance or
 a slower inner loop would all settle somewhere else, and the anti-windup that fixed the trap is one
-choice among several. It says nothing about how long the loop takes to get there either - the run is
-20 ms, and a drive that spends its first 5 ms at the limit is a different drive. Read it as one
-motor at one current with this controller, not as a limit of field weakening in general.
+choice among several. The settling time is measured on this plant with no delay in the measurement
+and no filtering, so a real sensing chain would add to it. Read it as one motor at one current with
+this controller, not as a limit of field weakening in general.
 
 ## Tuning from a measurement
 
@@ -1270,7 +1276,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 179 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 180 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
