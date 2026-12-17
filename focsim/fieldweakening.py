@@ -244,8 +244,11 @@ def sim_hold(motor, iq_a=5.0, bandwidth_hz=1000.0, imax_a=IMAX_A, vmax=None, t_e
         for p in r["trace"]:
             if abs(need - p["id"]) > tol_d or abs(iq_a - p["iq"]) > tol_q:
                 settle = p["t"]
+        current_a = math.hypot(r["id_final"], r["iq_final"])
         return {"we_hz": hz, "minimising_id_a": pt["id_a"], "needed_id_a": need,
                 "voltage_pct": pt["voltage_pct"],
+                "current_a": current_a, "current_pct": 100.0 * current_a / imax_a,
+                "current_circle": bool(current_a <= imax_a + 1e-9),
                 "id_error_a": need - r["id_final"], "iq_error_a": r["iq_error"],
                 "settle_s": settle,
                 "holds": abs(need - r["id_final"]) <= tol_a and abs(r["iq_error"]) <= tol_a}
@@ -281,15 +284,16 @@ def sim_hold(motor, iq_a=5.0, bandwidth_hz=1000.0, imax_a=IMAX_A, vmax=None, t_e
 
 def sim_hold_markdown(rep):
     lines = ["| electrical frequency | id the drive needs | id error | q error | settled after "
-             "| voltage used |",
-             "| --- | --- | --- | --- | --- | --- |"]
+             "| voltage used | current used |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in rep["rows"]:
         lines.append("| %.0f Hz (%.0f%% of the ceiling) | %+.2f A | %+.2f A | %+.2f A%s | %.1f ms "
-                     "| %.0f%% |" % (
+                     "| %.0f%% | %.1f A (%.0f%%) |" % (
                          r["we_hz"],
                          100.0 * r["we_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0,
                          r["needed_id_a"], r["id_error_a"], r["iq_error_a"],
-                         "" if r["holds"] else ", lost", 1e3 * r["settle_s"], r["voltage_pct"]))
+                         "" if r["holds"] else ", lost", 1e3 * r["settle_s"], r["voltage_pct"],
+                         r["current_a"], r["current_pct"]))
     lines.append("")
     lines.append("| current bandwidth | holds both to | of the solver's ceiling |")
     lines.append("| --- | --- | --- |")
@@ -297,6 +301,14 @@ def sim_hold_markdown(rep):
         lines.append("| %.0f Hz | %.0f Hz | %.0f%% |" % (
             c["bandwidth_hz"], c["simulated_top_hz"],
             100.0 * c["simulated_top_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0))
+    lines.append("")
+    lines.append(textwrap.fill(
+        "The last column is the current circle: the ceiling is where the bus and the winding run out "
+        "at the same time, %.1f A of it on the d axis and %.1f A on the q, which is the whole %.0f A "
+        "rating with nothing left over. So the field-weakening ceiling is not a voltage ceiling with "
+        "current to spare - it is the corner where both limits are met."
+        % (rep["rows"][-1]["needed_id_a"], rep["iq_a"],
+           rep["rows"][-1]["current_a"]), width=92))
     lines.append("")
     lines.append(textwrap.fill(
         "The solver puts the ceiling at %.0f Hz, %.0f%% above the %.0f Hz base speed, and the loop "

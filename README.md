@@ -1075,18 +1075,23 @@ python3 -m focsim fieldweakening --motor 5065-hub --sim-hold
 ```
 
 ```
-| electrical frequency | id the drive needs | id error | q error | settled after | voltage used |
-| --- | --- | --- | --- | --- | --- |
-| 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 0.5 ms | 61% |
-| 1818 Hz (80% of the ceiling) | -4.45 A | +0.00 A | +0.00 A | 2.1 ms | 80% |
-| 2045 Hz (90% of the ceiling) | -6.78 A | +0.00 A | +0.00 A | 2.3 ms | 90% |
-| 2273 Hz (100% of the ceiling) | -8.66 A | +0.00 A | +0.00 A | 2.5 ms | 100% |
+| electrical frequency | id the drive needs | id error | q error | settled after | voltage used | current used |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 0.5 ms | 61% | 5.0 A (50%) |
+| 1818 Hz (80% of the ceiling) | -4.45 A | +0.00 A | +0.00 A | 2.1 ms | 80% | 6.7 A (67%) |
+| 2045 Hz (90% of the ceiling) | -6.78 A | +0.00 A | +0.00 A | 2.3 ms | 90% | 8.4 A (84%) |
+| 2273 Hz (100% of the ceiling) | -8.66 A | +0.00 A | +0.00 A | 2.5 ms | 100% | 10.0 A (100%) |
 
 | current bandwidth | holds both to | of the solver's ceiling |
 | --- | --- | --- |
 | 1000 Hz | 2297 Hz | 101% |
 | 2000 Hz | 2297 Hz | 101% |
 | 3000 Hz | 2297 Hz | 101% |
+
+The last column is the current circle: the ceiling is where the bus and the winding run out
+at the same time, -8.7 A of it on the d axis and 5.0 A on the q, which is the whole 10 A
+rating with nothing left over. So the field-weakening ceiling is not a voltage ceiling with
+current to spare - it is the corner where both limits are met.
 
 The solver puts the ceiling at 2273 Hz, 52% above the 1497 Hz base speed, and the loop holds
 every one of these points to 2297 Hz - 101% of the solver's ceiling and 53% above base
@@ -1112,7 +1117,12 @@ by construction. Letting the d integrator keep integrating at the limit takes th
 investigation and is fixed beside it: the q axis had no `we*L*id` feedforward while the d axis had
 its own cross term cancelled, worth 70 Hz of the ceiling on its own.
 
-The last column is the one the previous version of this block could not answer: how long the loop
+The current column is the other limit, and it is what makes the ceiling a corner rather than a wall:
+at the solver's ceiling the drive is using 10.0 A of its 10 A rating, 8.66 A on the d axis and 5 A
+on the q, so the bus and the winding run out at the same time. Field weakening is not buying voltage
+with current that was spare; it is trading the last of the current circle for the last of the bus.
+
+The settling column is the one the previous version of this block could not answer: how long the loop
 takes to get there. Below base speed it is half a millisecond; at the solver's ceiling it is 2.5 ms,
 so a tenth of the 20 ms run goes into reaching the point and the rest is the loop sitting on it. A
 drive that took the whole run to arrive would hold the same steady state and be useless, which is why
@@ -1276,7 +1286,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 180 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 181 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
