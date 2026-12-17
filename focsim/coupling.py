@@ -46,6 +46,11 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
     sections solve (vd^2 + vq^2 <= vmax^2). The per-axis clamp is the older behaviour and stays the
     default so every published number is unchanged; `clamp_effect` prices the difference.
 
+    ``decoupled`` cancels both cross-coupling terms, ``-we*L*iq`` on the d axis and ``+we*L*id`` on
+    the q axis. The q one is zero until a d-axis reference is non-zero, which is why it was missing
+    for so long: every other section here held id at zero, where the asymmetry cannot be seen. It is
+    6.1 V at 1818 Hz on the 5065 with 4.45 A of field-weakening current.
+
     ``id_ref_a`` is what the d-axis PI is asked to hold. Zero is the usual command and every number
     published before this existed. A negative value is field weakening: the d axis is asked to cancel
     part of the magnet flux, and whether the loop can actually hold that current at that speed is a
@@ -79,6 +84,13 @@ def simulate(motor, bandwidth_hz, iq_ref=5.0, we_hz=0.0, t_end=0.004, fsw=20000.
             err_q = iq_ref - iq_c
             trial_q = integ_q + Ki * Ts * err_q
             vq = Kp * err_q + trial_q + (motor["ke"] * wm if bemf_feedforward else 0.0)
+            if decoupled:
+                # the q axis carries the d axis's flux as well as the magnet's: diq has a -we*L*id
+                # term, and the d axis below cancels its own cross term while this one was never
+                # cancelled. At field weakening id is amps of d current, so we*L*id is volts - 6.1 V
+                # at 1818 Hz on the 5065 - and leaving it to the integrator is what made a decoupled
+                # loop fail above base speed with the bus still only 80% used.
+                vq += we * L * id_c
             if vector_limit:
                 mag = math.hypot(vd, vq)
                 if mag > vmax:

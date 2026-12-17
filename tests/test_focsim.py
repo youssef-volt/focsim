@@ -1015,6 +1015,12 @@ check("the id a drive needs is nothing below base speed and negative above it",
       fw.id_that_fits(motor_mod.get("5065-hub"), 5.0, 2 * math.pi * _hold["base_hz"] * 0.8) == 0.0
       and fw.id_that_fits(motor_mod.get("5065-hub"), 5.0,
                           2 * math.pi * _hold["solver_top_hz"]) < -1.0)
+check("decoupled cancels both cross terms, so the q axis tracks a d-axis reference at speed",
+      abs(coupling.simulate(motor_mod.get("5065-hub"), 1000.0, iq_ref=5.0, we_hz=1400.0, t_end=0.02,
+                            decoupled=True, id_ref_a=-4.0, vector_limit=True)["iq_error"]) < 0.02
+      and abs(coupling.simulate(motor_mod.get("5065-hub"), 1000.0, iq_ref=5.0, we_hz=1400.0,
+                                t_end=0.02, decoupled=False, id_ref_a=-4.0,
+                                vector_limit=True)["iq_error"]) > 0.5)
 _fw_out = __import__("subprocess").run(
     [sys.executable, "-m", "focsim", "fieldweakening", "--motor", "5065-hub", "--sim-hold"],
     cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
