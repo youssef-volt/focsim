@@ -381,6 +381,7 @@ and the numbers stop meaning anything.
 | 632 Hz | 34.00 A | 47.66 A | 1.42 A | 0.00 A | limited |
 | 948 Hz | 14.88 A | 71.49 A | 3.96 A | 0.00 A | limited |
 | 1264 Hz | 5.25 A | 95.33 A | 4.72 A | 0.00 A | limited |
+```
 
 Three things are worth reading off that table. At 316 Hz the simulation lands within 3% of the
 analytic `we L iq / R`, 23.1 A against 23.8 A, which is the check that the coupled model is the model
