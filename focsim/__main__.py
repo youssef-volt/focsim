@@ -267,6 +267,14 @@ def cmd_coupling(args):
             return rep
         print(coupling.clamp_effect_markdown(rep))
         return rep
+    if args.d_ref:
+        rep = coupling.hold_reference(m, id_refs=tuple(args.d_ref), bandwidth_hz=args.bandwidth,
+                                      iq_ref=args.current)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+        else:
+            print(coupling.hold_reference_markdown(rep))
+        return rep
     if args.sweep_limits:
         rep = coupling.limit_sweep(m, current_bandwidth_hz=args.bandwidth,
                                    load_torque_step=args.load)
@@ -727,6 +735,9 @@ def build_parser():
     c.add_argument("--speed", action="store_true",
                    help="run the whole speed cascade three ways instead of the current loop")
     c.add_argument("--limit", type=float, default=4.0, help="current limit, A (with --speed)")
+    c.add_argument("--d-ref", type=float, nargs="+", default=None, metavar="A",
+                   help="ask the decoupled d-axis PI for this current (several allowed) instead "
+                        "of zero, and report what it holds and how much speed it buys")
     c.add_argument("--sweep-limits", action="store_true",
                    help="sweep the current limit instead of one operating point")
     c.add_argument("--load", type=float, default=0.020, help="load torque step, N m (with --speed)")

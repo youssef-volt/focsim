@@ -397,6 +397,49 @@ saturate. Both axes freeze their integrator when the command is clamped at the b
 integration, the rule `focsim/sim.py` already used - so a run above the ceiling, where the d command
 sits at the rail, does not wind up.
 
+### What a d reference buys, and whether the loop can hold it
+
+Every run above asks the d axis for zero, and the section before this one asks it for something
+else: at the ceiling, field weakening needs 8.66 A of d current. That is the same drive at the same
+speed, so the two questions meet: can the loop hold a reference other than zero, and what does it
+buy? `--d-ref` asks the decoupled d-axis PI for a current, reports what it settles at, whether the
+q axis still holds its own reference, and the peak voltage the run asked for.
+
+```bash
+python3 -m focsim coupling --motor 5065-hub --d-ref 0 -4.45 -8.66
+```
+
+```
+| electrical frequency | d ref +0.00 A: settled | q error | peak V | d ref -4.45 A: settled | q error | peak V | d ref -8.66 A: settled | q error | peak V |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 632 Hz (0.50x) | -0.00 A | +0.00 A | 15.2 | -4.45 A | +0.00 A | 15.2 | -8.66 A | +0.00 A | 15.2 |
+| 948 Hz (0.75x) | -0.00 A | +0.00 A | 20.9 | -4.45 A | +0.00 A | 20.9 | -8.66 A | +0.00 A | 20.9 |
+| 1264 Hz (1.00x) | -0.00 A | +0.00 A | 26.5 | -4.45 A | +0.00 A | 26.5 | -8.66 A | +0.00 A | 26.5 |
+| 1454 Hz (1.15x) | -0.00 A | +0.00 A | 27.7 (rail) | -4.45 A | +0.00 A | 27.7 (rail) | -8.66 A | +0.00 A | 27.7 (rail) |
+| 1644 Hz (1.30x) | -0.54 A, lost | +27.39 A, lost | 27.7 (rail) | -4.45 A | +0.00 A | 27.7 (rail) | -8.66 A | +0.00 A | 27.7 (rail) |
+
+| d reference | total current | holds to | of the id=0 ceiling |
+| --- | --- | --- | --- |
+| +0.00 A | 5.0 A | 1531 Hz | 1.21x (+0%) |
+| -4.45 A | 6.7 A | 1883 Hz | 1.49x (+23%) |
+| -8.66 A | 10.0 A | 2407 Hz | 1.90x (+57%) |
+```
+
+The 1264 Hz ceiling in the table above is a ceiling for a drive holding the d axis at zero, and it
+is not even where the loop stops: it holds to 1531 Hz, 1.21x, because clamping each axis on its own
+lets the loop use up to sqrt(2) of the bus. Each amp of d current buys speed beyond that. 4.45 A
+reaches 1883 Hz and 8.66 A reaches 2407 Hz, 1.90x the id=0 ceiling, at 10.0 A of total current,
+which is exactly the rating the field-weakening section assumes. The two sections agree about the
+same operating point: the d current that section says the ceiling needs is the d current that takes
+this drive to nearly twice it.
+
+What this cannot say: the reference is a constant for the whole run, not a law that moves with the
+error, so nothing here says a field-weakening loop that decides its own d reference settles at these
+numbers. The model has no saturation and no flux dependence in the torque, so a negative d current
+costs nothing here, where on a real machine it costs torque per amp. And the reach is the point where
+a reference stops being held to within 0.5 A, which is not the same as the point where the torque
+runs out.
+
 ### Which limit the inverter applies
 
 One convention in this repository was never written down. The steady-state sections solve
@@ -1286,7 +1329,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 181 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 185 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

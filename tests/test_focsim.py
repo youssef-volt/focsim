@@ -892,6 +892,20 @@ check("and the simulated inverter clamps each axis, not the vector, which is why
       abs(_over["iq_error"]) < 0.5,
       "iq error %+.2f A at 1.2x the %.0f Hz vector limit" % (_over["iq_error"], _ana))
 
+# a d-axis reference other than zero: what it buys, and whether the loop can hold it
+_hold = coupling.hold_reference(motor_mod.get("5065-hub"), id_refs=(0.0, -4.45, -8.66))
+_reach = [r["fraction"] for r in _hold["reach"]]
+check("a more negative d reference buys speed, monotonically",
+      all(a < b for a, b in zip(_reach, _reach[1:])),
+      ", ".join("%.2fx" % f for f in _reach))
+check("the id=0 reference stops just above the ceiling the steady-state sections solve",
+      1.05 < _reach[0] < 1.35, "%.2fx" % _reach[0])
+check("and the d current field weakening asks for reaches nearly twice that ceiling, on 10 A",
+      _reach[2] > 1.75 and abs(_hold["reach"][2]["total_a"] - 10.0) < 0.05,
+      "%.2fx at %.1f A" % (_reach[2], _hold["reach"][2]["total_a"]))
+check("the README carries the d-reference table verbatim",
+      coupling.hold_reference_markdown(_hold) in _readme)
+
 # saturation: a knee on the inductance takes gain away, and leaves the rest of the answer standing
 _eff = fw.saturation_effect(motor_mod.get("5065-hub"), iq_a=5.0, imax_a=10.0)
 _sat_rows = _eff["rows"]

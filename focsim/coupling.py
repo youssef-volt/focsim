@@ -150,6 +150,87 @@ def max_electrical_hz(motor, iq_ref=5.0, vmax=None):
 HOLD_TOL_A = 0.5
 
 
+def hold_reference(motor, id_refs=(0.0, -4.45, -8.66), bandwidth_hz=1000.0, iq_ref=5.0,
+                   fractions=(0.5, 0.75, 1.0, 1.15, 1.3), t_end=0.02, tol_a=HOLD_TOL_A):
+    """Ask the d-axis PI for a current other than zero, and see whether it can hold it.
+
+    Every other run in this file asks the d axis for zero. A real drive above base speed asks it for
+    a negative current on purpose, because that is what field weakening is, and whether the loop can
+    deliver that current at that speed is a different question from whether the steady-state
+    equations allow it. This runs the decoupled controller at each of ``id_refs`` over a sweep of
+    electrical frequencies and reports what the d axis actually settled at, whether the q axis held
+    its own reference, and the peak voltage the run asked for.
+
+    The reference is a constant for the run, not a law that moves with the error: a field-weakening
+    loop that decides its own d reference is not modelled here.
+    """
+    ceiling = max_electrical_hz(motor, iq_ref)
+    rows = []
+    for f in fractions:
+        we = ceiling * f
+        refs = []
+        for d in id_refs:
+            r = simulate(motor, bandwidth_hz, iq_ref=iq_ref, we_hz=we, t_end=t_end,
+                         decoupled=True, id_ref_a=d)
+            refs.append({"id_ref_a": d, "id_final_a": r["id_final"],
+                         "id_error_a": d - r["id_final"],
+                         "holds_id": abs(d - r["id_final"]) <= tol_a,
+                         "iq_error_a": r["iq_error"],
+                         "holds_iq": abs(r["iq_error"]) <= tol_a,
+                         "peak_voltage_v": r["peak_voltage_v"]})
+        rows.append({"fraction": f, "we_hz": we, "refs": refs})
+
+    def reach(d):
+        """Highest fraction of the id=0 ceiling at which the loop holds both references."""
+        def holds(f):
+            r = simulate(motor, bandwidth_hz, iq_ref=iq_ref, we_hz=ceiling * f, t_end=t_end,
+                         decoupled=True, id_ref_a=d)
+            return abs(d - r["id_final"]) <= tol_a and abs(r["iq_error"]) <= tol_a
+        if not holds(0.0):
+            return 0.0
+        lo, hi = 0.0, 5.0
+        if holds(hi):
+            return hi
+        for _ in range(18):
+            mid = 0.5 * (lo + hi)
+            if holds(mid):
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    reach_by_ref = [{"id_ref_a": d, "fraction": reach(d), "we_hz": ceiling * reach(d),
+                     "total_a": math.hypot(d, iq_ref)} for d in id_refs]
+    return {"motor": motor.get("name"), "bandwidth_hz": bandwidth_hz, "iq_ref_a": iq_ref,
+            "reach": reach_by_ref,
+            "vector_limit_hz": ceiling, "id_refs_a": list(id_refs), "rows": rows,
+            "tol_a": tol_a, "vmax_v": motor["vmax"]}
+
+
+def hold_reference_markdown(rep):
+    vmax = rep["vmax_v"]
+    head = ["d ref %+.2f A: settled | q error | peak V" % d for d in rep["id_refs_a"]]
+    lines = ["| electrical frequency | " + " | ".join(head) + " |",
+             "| --- | " + " | ".join("--- | --- | ---" for _ in rep["id_refs_a"]) + " |"]
+    for r in rep["rows"]:
+        cells = []
+        for c in r["refs"]:
+            cells.append("%+.2f A%s | %+.2f A%s | %.1f%s" % (
+                c["id_final_a"], "" if c["holds_id"] else ", lost",
+                c["iq_error_a"], "" if c["holds_iq"] else ", lost",
+                c["peak_voltage_v"], " (rail)" if c["peak_voltage_v"] >= vmax - 1e-9 else ""))
+        lines.append("| %.0f Hz (%.2fx) | " % (r["we_hz"], r["fraction"]) + " | ".join(cells) + " |")
+    lines.append("")
+    lines.append("| d reference | total current | holds to | of the id=0 ceiling |")
+    lines.append("| --- | --- | --- | --- |")
+    base = rep["reach"][0]["fraction"]
+    for r in rep["reach"]:
+        lines.append("| %+.2f A | %.1f A | %.0f Hz | %.2fx%s |" % (
+            r["id_ref_a"], r["total_a"], r["we_hz"], r["fraction"],
+            "" if base <= 0 else (" (+%.0f%%)" % (100.0 * (r["fraction"] / base - 1.0)))))
+    return "\n".join(lines)
+
+
 def clamp_effect(motor, bandwidth_hz=1000.0, iq_ref=5.0, t_end=0.02, tol_a=HOLD_TOL_A):
     """What the two voltage-clamp conventions are worth: per-axis, and the vector.
 
