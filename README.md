@@ -1049,6 +1049,55 @@ binds first, so that bound is approached only when the peak current is far above
 itself is a model and not a measurement - nothing here knows where a real winding saturates, which
 is why the table sweeps it rather than quoting one value.
 
+### What a controller does with that ceiling
+
+Everything above is the voltage equation, and an equation holds the id it asks for. A drive has to:
+the d-axis current is a loop like any other, and at the top of the range the bus is nearly spent, so
+the question is what a PI can actually hold there. `--sim-hold` takes the solver's operating point,
+hands the id the drive needs - the smallest one that fits, not the one that minimises voltage - to
+the d axis, and asks the same car whether both references come back:
+
+```bash
+python3 -m focsim fieldweakening --motor 5065-hub --sim-hold
+```
+
+```
+| electrical frequency | id the drive needs | id error | q error | voltage used |
+| --- | --- | --- | --- | --- |
+| 1364 Hz (60% of the ceiling) | +0.00 A | +0.00 A | +0.00 A | 61% |
+| 1818 Hz (80% of the ceiling) | -4.45 A | -0.79 A | +4.07 A, lost | 80% |
+| 2045 Hz (90% of the ceiling) | -6.78 A | -0.91 A | +4.60 A, lost | 90% |
+| 2273 Hz (100% of the ceiling) | -8.66 A | -1.01 A | +4.84 A, lost | 100% |
+
+| current bandwidth | holds both to | of the solver's ceiling |
+| --- | --- | --- |
+| 1000 Hz | 1520 Hz | 67% |
+| 2000 Hz | 1524 Hz | 67% |
+| 3000 Hz | 1529 Hz | 67% |
+
+The solver puts the ceiling at 2273 Hz, 52% above the 1497 Hz base speed. The loop holds
+both references to 1520 Hz, 67% of the solver's ceiling and 1% above base speed, so field
+weakening at this drive's bus is worth a fraction of what the equations promise once a
+controller is behind it. It is not a gain problem - the ceiling moves by 10 Hz across a 3x
+range of current bandwidth - but it is not simply the bus running out either: the first
+point that lets go uses 80% of the bus, not 100%, so something else is also at work there
+and this table does not say what.
+```
+
+That is the ceiling the section above should be read against. The solver's 2273 Hz is 52% above base
+speed; a controller asked to hold the point gets 1% above it, and the rows say why in a way the
+percentage does not: at 80% of the solver's ceiling the loop lands 4.07 A short of the q reference
+while the id error is under an amp, so the failure is the torque current, not the field-weakening
+current. Bandwidth is not the missing piece - 1 kHz, 2 kHz and 3 kHz all land within 10 Hz of each
+other - which is the useful negative result here: buying a faster current loop does not buy this
+ceiling.
+
+What the table cannot say is what does buy it. The first point that lets go uses 80% of the bus, not
+100%, so the failure is not simply the voltage ceiling arriving; something in the loop's own
+behaviour above base speed costs volts that this run does not account for, and diagnosing it is
+the next thing this section needs rather than something it has. Read the 1% as measured on this
+model at these gains, not as a limit of field weakening in general.
+
 ## Tuning from a measurement
 
 Every section above starts from R and L. A drive does not have them: it has a nameplate, a winding
@@ -1200,7 +1249,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 174 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 177 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1268,9 +1317,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   against 171 Hz on the servo (`coupling --clamp-effect` measures it). The rest of the gap is that
   `max_electrical_hz` adds the two voltage terms linearly where the bus constrains their magnitude,
   which is why the field-weakening section's exact root is 1497 Hz against the same 1264 Hz. The d axis takes a reference now (`id_ref_a`, default zero, which is what every
-  number here was computed with) so field weakening can be asked of a controller, but the clamp
-  convention is unchanged and is the thing to fix before believing a simulated field-weakening
-  result.
+  number here was computed with) so field weakening can be asked of a controller, the clamp
+  convention is unchanged, and `--sim-hold` now runs a controller behind the field-weakening point
+  with the vector clamp on: it holds the point to 1% above base speed against the equations' 52%,
+  and does not move with bandwidth, which leaves the mechanism unexplained rather than fixed.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here
   adapts them as the bus sags or the motor heats. `bus` prices the first half. The design asks for
   `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo

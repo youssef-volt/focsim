@@ -1006,6 +1006,21 @@ check("heat takes the bandwidth the bus can fund, and at 80 C there is none left
       [r["funded_hz"] for r in _hot["rows"]])
 
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
+# what a controller does with the field-weakening ceiling: the solver's point, handed to a PI
+_hold = fw.sim_hold(motor_mod.get("5065-hub"), iq_a=5.0)
+check("a controller holds less of the solver's field-weakening ceiling than the equations allow",
+      _hold["base_hz"] < _hold["simulated_top_hz"] < _hold["solver_top_hz"],
+      (round(_hold["base_hz"]), round(_hold["simulated_top_hz"]), round(_hold["solver_top_hz"])))
+check("the id a drive needs is nothing below base speed and negative above it",
+      fw.id_that_fits(motor_mod.get("5065-hub"), 5.0, 2 * math.pi * _hold["base_hz"] * 0.8) == 0.0
+      and fw.id_that_fits(motor_mod.get("5065-hub"), 5.0,
+                          2 * math.pi * _hold["solver_top_hz"]) < -1.0)
+_fw_out = __import__("subprocess").run(
+    [sys.executable, "-m", "focsim", "fieldweakening", "--motor", "5065-hub", "--sim-hold"],
+    cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    capture_output=True, text=True, check=True).stdout.rstrip("\n")
+check("the README's sim-hold block is the command's own output", _fw_out in _readme)
+
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)

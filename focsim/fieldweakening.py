@@ -24,6 +24,7 @@ The example motors have small inductance for their back-EMF constant, so the ans
 percent, not the factor of two a textbook chapter suggests. That is the number this reports.
 """
 import math
+import textwrap
 
 #: example current headroom used when a caller does not give one, A
 IMAX_A = 10.0
@@ -91,6 +92,32 @@ def linear_estimate_we(motor, iq_a, vmax=None):
     """The conservative estimate: R iq + we (L iq + ke) = vmax, i.e. the terms added not squared."""
     vmax = motor["vmax"] if vmax is None else vmax
     return (vmax - motor["R"] * iq_a) / (kel(motor) + l_of(motor, 0.0, iq_a) * iq_a)
+
+
+def id_that_fits(motor, iq_a, we_rad_s, imax_a=IMAX_A, vmax=None, iterations=40):
+    """The least negative d current that still fits the bus, which is what a drive commands.
+
+    ``best_id`` answers a different question: the id that minimises the voltage magnitude. Above base
+    speed that is not what a controller asks for - it asks for the smallest current that fits, because
+    every extra amp of id is copper loss and current the torque loop can no longer use. Below base
+    speed the two answers part company entirely: nothing is needed, and the voltage minimum is still
+    a large negative id, so a field-weakening reference taken from ``best_id`` below base speed asks
+    the loop to spend current for nothing.
+    """
+    vmax = motor["vmax"] if vmax is None else vmax
+    if voltage(motor, 0.0, iq_a, we_rad_s, vmax)["fits"]:
+        return 0.0
+    floor = -math.sqrt(max(imax_a ** 2 - iq_a ** 2, 0.0))
+    if not voltage(motor, floor, iq_a, we_rad_s, vmax)["fits"]:
+        return floor
+    lo, hi = floor, 0.0
+    for _ in range(iterations):
+        mid = 0.5 * (lo + hi)
+        if voltage(motor, mid, iq_a, we_rad_s, vmax)["fits"]:
+            lo = mid
+        else:
+            hi = mid
+    return lo
 
 
 def best_id(motor, iq_a, we_rad_s, imax_a=IMAX_A, vmax=None):
@@ -175,6 +202,100 @@ def sweep(motor, iq_a=5.0, imax_a=IMAX_A, vmax=None, fractions=None):
         hz = base * f
         rows.append(point(motor, iq_a, hz, imax_a, vmax))
     return {"base_hz": base, "top_hz": top, "rows": rows}
+
+
+#: how far off a reference still counts as held, A. The same tolerance `coupling.clamp_effect` uses.
+HOLD_TOL_A = 0.5
+
+
+def sim_hold(motor, iq_a=5.0, bandwidth_hz=1000.0, imax_a=IMAX_A, vmax=None, t_end=0.02,
+             tol_a=HOLD_TOL_A, fractions=(0.6, 0.8, 0.9, 1.0),
+             bandwidths=(1000.0, 2000.0, 3000.0)):
+    """The solver's operating point handed to a controller: can the loop actually hold the id it needs?
+
+    ``best_id`` answers what the voltage equation allows, and the whole section above is that answer.
+    It assumes something holds the d-axis current it asks for, and at the top of the range the bus is
+    spent, so a PI with no volts left cannot track anything - the point is reachable in the equations
+    and not in the loop. This runs the same operating points through ``coupling.simulate`` with the
+    solver's id and iq as references and the vector clamp on (the one convention that matches the
+    equations), and reports the errors. Then it searches for the highest frequency at which both
+    references are still held, which is the ceiling a drive has rather than the ceiling a solver has.
+    """
+    from . import coupling
+    solver_top = max_we_with_field_weakening(motor, iq_a, imax_a, vmax) / (2.0 * math.pi)
+    base = max_we_without_field_weakening(motor, iq_a, vmax) / (2.0 * math.pi)
+
+    def run(hz):
+        pt = point(motor, iq_a, hz, imax_a, vmax)
+        need = id_that_fits(motor, iq_a, 2.0 * math.pi * hz, imax_a, vmax)
+        r = coupling.simulate(motor, bandwidth_hz, iq_ref=iq_a, we_hz=hz, t_end=t_end,
+                              decoupled=True, vmax=vmax, id_ref_a=need, vector_limit=True)
+        return {"we_hz": hz, "minimising_id_a": pt["id_a"], "needed_id_a": need,
+                "voltage_pct": pt["voltage_pct"],
+                "id_error_a": need - r["id_final"], "iq_error_a": r["iq_error"],
+                "holds": abs(need - r["id_final"]) <= tol_a and abs(r["iq_error"]) <= tol_a}
+
+    rows = [run(solver_top * f) for f in fractions]
+
+    def ceiling_for(bw):
+        """Highest frequency at which this bandwidth still holds both references."""
+        def held(hz):
+            pt = point(motor, iq_a, hz, imax_a, vmax)
+            need = id_that_fits(motor, iq_a, 2.0 * math.pi * hz, imax_a, vmax)
+            r = coupling.simulate(motor, bw, iq_ref=iq_a, we_hz=hz, t_end=t_end,
+                                  decoupled=True, vmax=vmax, id_ref_a=need, vector_limit=True)
+            return (abs(need - r["id_final"]) <= tol_a and abs(r["iq_error"]) <= tol_a)
+
+        lo, hi = 0.0, solver_top * 1.1
+        if held(hi):
+            return hi
+        for _ in range(16):
+            mid = 0.5 * (lo + hi)
+            if held(mid):
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    ceilings = [{"bandwidth_hz": bw, "simulated_top_hz": ceiling_for(bw)} for bw in bandwidths]
+    return {"motor": motor.get("name"), "iq_a": iq_a, "bandwidth_hz": bandwidth_hz,
+            "base_hz": base, "solver_top_hz": solver_top,
+            "simulated_top_hz": ceilings[0]["simulated_top_hz"],
+            "rows": rows, "ceilings": ceilings}
+
+
+def sim_hold_markdown(rep):
+    lines = ["| electrical frequency | id the drive needs | id error | q error | voltage used |",
+             "| --- | --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f Hz (%.0f%% of the ceiling) | %+.2f A | %+.2f A | %+.2f A%s | %.0f%% |" % (
+            r["we_hz"], 100.0 * r["we_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0,
+            r["needed_id_a"], r["id_error_a"], r["iq_error_a"],
+            "" if r["holds"] else ", lost", r["voltage_pct"]))
+    lines.append("")
+    lines.append("| current bandwidth | holds both to | of the solver's ceiling |")
+    lines.append("| --- | --- | --- |")
+    for c in rep["ceilings"]:
+        lines.append("| %.0f Hz | %.0f Hz | %.0f%% |" % (
+            c["bandwidth_hz"], c["simulated_top_hz"],
+            100.0 * c["simulated_top_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0))
+    lines.append("")
+    lines.append(textwrap.fill(
+        "The solver puts the ceiling at %.0f Hz, %.0f%% above the %.0f Hz base speed. The loop holds "
+        "both references to %.0f Hz, %.0f%% of the solver's ceiling and %.0f%% above base speed, so "
+        "field weakening at this drive's bus is worth a fraction of what the equations promise once a "
+        "controller is behind it. It is not a gain problem - the ceiling moves by %.0f Hz across a 3x "
+        "range of current bandwidth - but it is not simply the bus running out either: the first "
+        "point that lets go uses %.0f%% of the bus, not 100%%, so something else is also at work "
+        "there and this table does not say what."
+        % (rep["solver_top_hz"],
+           100.0 * (rep["solver_top_hz"] / rep["base_hz"] - 1.0) if rep["base_hz"] else 0.0,
+           rep["base_hz"], rep["simulated_top_hz"],
+           100.0 * rep["simulated_top_hz"] / rep["solver_top_hz"] if rep["solver_top_hz"] else 0.0,
+           100.0 * (rep["simulated_top_hz"] / rep["base_hz"] - 1.0) if rep["base_hz"] else 0.0,
+           rep["ceilings"][-1]["simulated_top_hz"] - rep["ceilings"][0]["simulated_top_hz"],
+           rep["rows"][1]["voltage_pct"]), width=92))
+    return "\n".join(lines)
 
 
 def report(motor, name=None, iq_a=5.0, imax_a=IMAX_A, vmax=None):

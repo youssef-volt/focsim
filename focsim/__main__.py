@@ -480,6 +480,14 @@ def cmd_fieldweakening(args):
         return eff
     if args.i_sat is not None:
         mo["i_sat_a"] = args.i_sat
+    if args.sim_hold:
+        sim_rep = fieldweakening.sim_hold(mo, iq_a=args.current, imax_a=args.imax,
+                                          bandwidth_hz=args.bandwidth)
+        if args.json:
+            print(json.dumps(sim_rep, indent=1))
+            return sim_rep
+        print(fieldweakening.sim_hold_markdown(sim_rep))
+        return sim_rep
     rep = fieldweakening.report(mo, args.motor, iq_a=args.current, imax_a=args.imax)
     if args.json:
         print(json.dumps(rep, indent=1))
@@ -737,6 +745,12 @@ def build_parser():
                     help="peak current available, A")
     fw.add_argument("--i-sat", type=float, default=None,
                     help="current at which the inductance has halved, A (default: constant L)")
+    fw.add_argument("--sim-hold", action="store_true",
+                    help="hand the solver's field-weakening point to a controller instead of "
+                         "believing the equations: the id the drive needs, the error the loop leaves, "
+                         "and the highest speed it still holds")
+    fw.add_argument("--bandwidth", type=float, default=1000.0,
+                    help="current-loop bandwidth for --sim-hold, Hz")
     fw.add_argument("--sat-sweep", action="store_true",
                     help="the same question at several saturation knees, against constant L")
     fw.add_argument("--json", action="store_true")
