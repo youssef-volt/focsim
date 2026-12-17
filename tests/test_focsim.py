@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching
+from focsim import adapt, autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching
 
 fails = []
 
@@ -953,6 +953,19 @@ _ns6 = sensing.noise_sweep(motor_mod.get("2207-drone"), 700.0, t_end=0.006)
 check("at the 6 ms window the section uses, the filter order is not resolved",
       len({tuple(r["order"]) for r in _ns6["rows"]}) > 1,
       "orders: %r" % [r["order"] for r in _ns6["rows"]])
+
+# the gain schedule: the README block is the command's own output, and the two claims it makes are
+# checked here rather than asserted
+_ad = adapt.sweep(motor_mod.get("servo-small"), 700.0, buses=(6.0, 9.0, 12.0))
+_ad_md = adapt.to_markdown(_ad, "servo-small")
+check("the README carries the gain-schedule table verbatim", _ad_md in _readme,
+      "table missing from README" if _ad_md not in _readme else "")
+check("a schedule never asks for more bandwidth than the design",
+      all(r["fits_hz"] <= 700.0 for r in _ad["rows"]), [r["fits_hz"] for r in _ad["rows"]])
+_six = [r for r in _ad["rows"] if r["vmax"] == 6.0][0]
+check("at the sagged bus the scheduled loop is not faster than the over-driven one",
+      _six["rows"]["scheduled"]["rise_s"] >= _six["rows"]["fixed"]["rise_s"],
+      (_six["rows"]["scheduled"]["rise_s"], _six["rows"]["fixed"]["rise_s"]))
 
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to

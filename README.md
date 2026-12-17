@@ -170,6 +170,49 @@ The same 700 Hz loop on each example motor at its own bus, stepping to 5.0 A: th
 Current loop 700 Hz stepping to 5.0 A, gains designed once at the motor's own bus and never changed. That step needs 4.00 V to hold and 5.50 V to swing, 9.50 V together, against 6.9 V of vmax at 12.0 V of bus - 137% of vmax before the current moves. The swing is what the rise time pays: 600 us here against the 500 us a 700 Hz loop implies, because the PI saturates and the winding ramps at vmax/L. The steady value is what the reference pays: at 6.0 V of bus the loop settles at 4.33 A, 670 mA short, and never reaches 90% of the reference at all. The gains are a ratio of volts to amps and nothing in them knows how much bus is behind them.
 ```
 
+### What a gain schedule buys when the bus sags
+
+The section above is one design run on a bus that has sagged, and it ends by noting that nothing here
+adapts. The usual fix is a gain schedule: measure the bus, redesign the gains at the volts you
+actually have. `adapt` measures what that buys, and the answer is narrower than the name suggests.
+The design rule is `Kp = L*wc` and `Ki = R*wc`, and neither mentions the bus; what the bus decides is
+whether the loop can deliver what those gains ask for. A step of `i_ref` needs `L*wc*i_ref` volts on
+top of `R*i + ke*wm`, so the highest bandwidth a bus can fund has a closed form, and the schedule is
+that bandwidth - never more than the design asked for.
+
+```bash
+python3 -m focsim adapt
+```
+
+```
+Current loop designed at 700 Hz on servo-small, then run on three bus voltages. Fixed is the 700 Hz
+design everywhere; scheduled is the same rule with the highest bandwidth that bus can fund, never
+more than the design asked for.
+
+| bus | scheduled design | fixed: rise | fixed: overshoot | fixed: error | scheduled: rise | scheduled: overshoot | scheduled: error |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 6 V | 255 Hz | 700 us | 0.0% | -0.000 A | 1100 us | 0.0% | -0.000 A |
+| 9 V | 637 Hz | 200 us | 7.9% | -0.000 A | 200 us | 3.6% | -0.000 A |
+| 12 V | 700 Hz | 200 us | 7.9% | -0.000 A | 200 us | 7.9% | -0.000 A |
+| 15 V | 700 Hz | 200 us | 7.9% | -0.000 A | 200 us | 7.9% | -0.000 A |
+```
+
+The schedule does not recover the volts, and at the worst bus it is slower than the design it
+replaced: at 6 V the fixed 700 Hz loop rises in 700 us and the 255 Hz scheduled loop takes 1100 us,
+because the fixed gains spend every volt the bus has on getting there and the scheduled ones
+deliberately do not. What the schedule actually buys is visible at 9 V - the same 200 us rise with
+less than half the overshoot, 3.6% against 7.9% - so it spends headroom on damping instead of on
+speed, and it turns a loop whose behaviour depends on a number nobody measured into one that behaves
+as designed at a lower bandwidth. That is worth having and it is not the same thing as the original
+design working.
+
+What the table cannot say is anything about a real bus. It holds the winding's R and L fixed at the
+model's values, which is what the schedule is computed from, so a motor whose resistance rises 30%
+when hot would be scheduled from a number that is 30% wrong. The step is a step: a real bus sags
+under the load the loop itself draws, and there is no source impedance here, so the 6 V row is a bus
+that stays at 6 V. And the schedule needs the bus voltage measured, which is a sensor this package
+does not model.
+
 ### A current limit on the current, and what it cannot do
 
 Everything above limits the *reference*. A drive that has to keep the current inside a rating clamps
@@ -1098,7 +1141,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 165 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 168 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

@@ -11,7 +11,7 @@ import argparse
 import json
 import os
 
-from . import autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching
+from . import adapt, autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -493,6 +493,18 @@ def cmd_fieldweakening(args):
     return rep
 
 
+def cmd_adapt(args):
+    """The fixed design and a scheduled one at the same sagged bus."""
+    mo = motor_mod.get(args.motor)
+    rep = adapt.sweep(mo, args.bandwidth, buses=tuple(args.buses), i_ref=args.current,
+                      t_end=args.t_end)
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print(adapt.to_markdown(rep, args.motor, t_end=args.t_end))
+    return rep
+
+
 def cmd_cascade(args):
     """What the speed/current bandwidth ratio costs, in margin and in the time domain."""
     mo = motor_mod.get(args.motor)
@@ -738,6 +750,16 @@ def build_parser():
     se.add_argument("--t-end", type=float, default=0.006)
     se.add_argument("--json", action="store_true")
     se.set_defaults(func=cmd_sensing)
+
+    ad = sub.add_parser("adapt", help="what a gain schedule buys when the bus sags, and what it "
+                                      "cannot")
+    ad.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
+    ad.add_argument("--bandwidth", type=float, default=700.0)
+    ad.add_argument("--buses", type=float, nargs="+", default=list(adapt.BUSES))
+    ad.add_argument("--current", type=float, default=5.0)
+    ad.add_argument("--t-end", type=float, default=0.006)
+    ad.add_argument("--json", action="store_true")
+    ad.set_defaults(func=cmd_adapt)
 
     ca = sub.add_parser("cascade", help="what the speed/current bandwidth ratio costs")
     ca.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
