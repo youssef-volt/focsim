@@ -468,6 +468,44 @@ The noise level is **assumed**, not measured: 0.30 A rms, roughly 3% of a 10 A r
 part of the split: noise sets the ripple, the filter corner sets the margin, and they are the same
 knob.
 
+That last sentence is a claim about scaling, so it is worth checking rather than asserting. The sweep
+below runs the same design at five assumed noise levels, a decade apart, with an independent noise
+draw in each row:
+
+```bash
+python3 -m focsim sensing --noise-sweep
+```
+
+```
+Sense noise assumed at 0.1, 0.2, 0.3, 0.6, 1.0 A rms, 2207-drone at 700 Hz, 20000 Hz switching, two control periods of delay. The design is the same in every row and each row is a different noise draw, so the ratio column is the one to read: it is what a wrong guess about the noise level would and would not move.
+
+| noise (A rms) | none | 2000 Hz | 1000 Hz | ripple / noise | order |
+| --- | --- | --- | --- | --- | --- |
+| 0.1 | 0.037 A | 0.036 A | 0.035 A | 0.367 | 1000 < 2000 < none |
+| 0.2 | 0.093 A | 0.086 A | 0.079 A | 0.464 | 1000 < 2000 < none |
+| 0.3 | 0.134 A | 0.127 A | 0.120 A | 0.448 | 1000 < 2000 < none |
+| 0.6 | 0.227 A | 0.200 A | 0.170 A | 0.379 | 1000 < 2000 < none |
+| 1.0 | 0.508 A | 0.492 A | 0.440 A | 0.508 | 1000 < 2000 < none |
+```
+
+The ranking holds and the arithmetic does not. Every row puts the 1 kHz filter first and no filter
+last, on both motors, at every level, so a wrong guess about the noise level does not change the
+advice this section gives. What it does change is the size of the effect: the ripple-to-noise ratio
+runs from 0.367 to 0.508 across the sweep, a spread of about 40%, so at 1.0 A rms the unfiltered
+current ripples at 0.51 A and not the 0.44 A a linear reading of the 0.3 A row would predict. The
+spread is sampling, not physics: the ripple is an rms over the tail of the run, and the noise draw is
+what it is. The cascade section asks the same question with the speed loop wrapped around the current
+loop and answers it at two levels rather than five; this sweep is the inner loop on its own, and the
+two agree that the level moves the size of the ripple and not the order of the filters.
+
+What the table cannot say is anything about a sensor that is not Gaussian and white. It holds the
+plant, the bandwidth, the filter corners and the switching frequency fixed, and every row differs
+only in the noise level and the draw. A sensor whose noise is dominated by switching spikes at a
+particular phase would rank the filters differently, and nothing here measures that. It also cannot
+be read at the 6 ms window the rest of this section uses: at 6 ms the order of the filters changes
+with the draw, which is why this sweep runs 30 ms, and why the single-level table above is quoted to
+three decimals only for its two ends.
+
 ### A current reading that arrives late
 
 Noise is one way the measurement lies. The other is age: a shunt sampled early in the control period
@@ -1057,7 +1095,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 161 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 165 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

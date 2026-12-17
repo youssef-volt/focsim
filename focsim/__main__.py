@@ -613,6 +613,13 @@ def cmd_sensing(args):
             return rep
         print(sim.duty_markdown(rep))
         return rep
+    if args.noise_sweep:
+        rep = sensing.noise_sweep(mo, args.bandwidth)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+            return rep
+        print(sensing.noise_sweep_markdown(rep, args.motor))
+        return rep
     if args.feedback_delay_sweep:
         rows = sensing.feedback_delay_table(mo, args.bandwidth)
         print(sensing.feedback_delay_markdown(rows, args.motor, args.bandwidth))
@@ -717,6 +724,8 @@ def build_parser():
     se.add_argument("--motor", default="2207-drone", choices=sorted(motor_mod.EXAMPLES))
     se.add_argument("--bandwidth", type=float, default=700.0)
     se.add_argument("--noise", type=float, default=sensing.NOISE_A, help="rms sense noise, A")
+    se.add_argument("--noise-sweep", action="store_true",
+                    help="sweep the assumed noise level instead of fixing it at one value")
     se.add_argument("--feedback-delay-sweep", action="store_true",
                     help="measure a late current measurement instead of the noise/filter trade")
     se.add_argument("--duty-sweep", action="store_true",

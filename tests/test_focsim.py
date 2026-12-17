@@ -937,6 +937,23 @@ check("and no image is committed without one",
                 if _n.endswith((".png", ".gif"))
                 and not (_n in _builders and _builders[_n] in _block)))
 
+# what the assumed noise level costs: the sweep table in the README is the command's own output, and
+# the two claims the section makes about it are checked here rather than asserted
+_ns = sensing.noise_sweep(motor_mod.get("2207-drone"), 700.0)
+_ns_md = sensing.noise_sweep_markdown(_ns, "2207-drone")
+check("the README carries the noise sweep table verbatim", _ns_md in _readme,
+      "table missing from README" if _ns_md not in _readme else "")
+check("the filter ranking does not depend on the assumed noise level",
+      len({tuple(r["order"]) for r in _ns["rows"]}) == 1,
+      "orders: %r" % [r["order"] for r in _ns["rows"]])
+_ratios = {round(r["cells"][0]["ripple_a"] / r["noise_a"], 2) for r in _ns["rows"]}
+check("each noise level is an independent draw, so the ratio is not exactly constant",
+      len(_ratios) > 1, "ratios: %r" % sorted(_ratios))
+_ns6 = sensing.noise_sweep(motor_mod.get("2207-drone"), 700.0, t_end=0.006)
+check("at the 6 ms window the section uses, the filter order is not resolved",
+      len({tuple(r["order"]) for r in _ns6["rows"]}) > 1,
+      "orders: %r" % [r["order"] for r in _ns6["rows"]])
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.

@@ -74,6 +74,72 @@ def to_markdown(rep):
 FEEDBACK_DELAYS = (0, 1, 2, 3, 4)
 
 
+#: noise levels to sweep, A rms. NOISE_A is an assumed number, not one from a part, so the question
+#: is not what the ripple is at 0.3 A but whether the recommendation depends on that guess.
+NOISE_SWEEP = (0.1, 0.2, 0.3, 0.6, 1.0)
+
+#: the filters the sweep compares: none, and the two the section recommends between
+NOISE_SWEEP_FILTERS = (None, 2000.0, 1000.0)
+
+
+def noise_sweep(motor, bandwidth_hz=700.0, noises=NOISE_SWEEP, filters=NOISE_SWEEP_FILTERS,
+                t_end=0.03, **kw):
+    """The same design at five assumed noise levels, to see what the assumption is worth.
+
+    `NOISE_A` is assumed, so every absolute ripple number in this module is only as good as that
+    guess. What a reader actually takes away is a ranking - which filter to fit - and a ranking can
+    survive the guess even when the numbers do not. This measures both: the ripple at each level, and
+    whether the order of the filters changes with it.
+    """
+    # 30 ms rather than the 6 ms the single-level report uses: the ripple is an rms over the tail of
+    # the run, and 6 ms is 30 switching periods, which is not enough samples to separate two filters
+    # that differ by a few percent. At 6 ms the order of the filters below changes with the noise
+    # draw; at 30 ms it does not, on either motor, at any level.
+    rows = []
+    for i, n in enumerate(noises):
+        # an independent draw per level: with one seed scaled by the noise, the ratio below is
+        # exactly constant by construction and the table could not show sampling scatter
+        kw_seed = dict(kw)
+        kw_seed.setdefault("seed", 0)
+        kw_seed["seed"] += i
+        cells = []
+        for f in filters:
+            r = one(motor, bandwidth_hz, f, noise_a=n, t_end=t_end, **kw_seed)
+            cells.append({"filter_hz": f, "ripple_a": r["ripple_a"],
+                          "phase_margin_deg": r["phase_margin_deg"]})
+        ranked = sorted((c for c in cells if c["ripple_a"] is not None),
+                        key=lambda c: c["ripple_a"])
+        rows.append({"noise_a": n, "seed": kw_seed["seed"], "cells": cells,
+                     "best_filter_hz": ranked[0]["filter_hz"] if ranked else None,
+                     "order": [c["filter_hz"] for c in ranked]})
+    return {"motor": getattr(motor, "name", None), "bandwidth_hz": bandwidth_hz,
+            "rows": rows, "filters": list(filters)}
+
+
+def noise_sweep_markdown(rep, motor_name=None):
+    """The sweep as a table: one row per assumed noise level, one column per filter."""
+    filters = rep["filters"]
+    head = ("Sense noise assumed at %s A rms, %s at %.0f Hz, %d Hz switching, two control periods "
+            "of delay. The design is the same in every row and each row is a different noise draw, "
+            "so the ratio column is the one to read: it is what a wrong guess about the noise level "
+            "would and would not move."
+            % (", ".join("%.1f" % r["noise_a"] for r in rep["rows"]), motor_name or "the motor",
+               rep["bandwidth_hz"], 20000.0))
+    lines = [head, "",
+             "| noise (A rms) | " + " | ".join("none" if f is None else "%.0f Hz" % f
+                                               for f in filters) + " | ripple / noise | order |",
+             "| --- | " + " | ".join("---" for _ in filters) + " | --- | --- |"]
+    for r in rep["rows"]:
+        cells = []
+        for c in r["cells"]:
+            cells.append("%.3f A" % c["ripple_a"] if c["ripple_a"] is not None else "-")
+        unfiltered = r["cells"][0]["ripple_a"]
+        ratio = "%.3f" % (unfiltered / r["noise_a"]) if r["noise_a"] else "-"
+        order = " < ".join("none" if f is None else "%.0f" % f for f in r["order"])
+        lines.append("| %.1f | %s | %s | %s |" % (r["noise_a"], " | ".join(cells), ratio, order))
+    return "\n".join(lines)
+
+
 def feedback_delay_one(motor, bandwidth_hz, feedback_delay_samples, fsw=20000.0,
                        delay_samples=2, i_ref=5.0, t_end=0.012):
     """One design, with the current the controller reads that many control periods old.
