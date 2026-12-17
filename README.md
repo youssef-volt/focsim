@@ -654,8 +654,9 @@ average-value level that is a constant voltage error, and the Limits section say
 absorbs it - which was an argument, not a measurement. `focsim switching` integrates the period
 itself at a fine step and puts the dead time where it belongs, with the diode's own forward drop in
 the interval where a diode is what carries the current, and with the two things that decide whether a
-small reference can be held at all - where in the period the current is measured, and the diode
-stopping the current at zero instead of letting it reverse:
+small reference can be held at all - where in the period the current is measured, how long the
+amplifier's blanking window keeps it from being measured, and the diode stopping the current at zero
+instead of letting it reverse:
 
 ```bash
 python3 -m focsim switching --motor servo-small
@@ -677,7 +678,7 @@ python3 -m focsim switching --motor servo-small
 | 4584 rpm | 5.76 V | 1.20 | 1.460 A | 1.200 A | -260 mA | 0.04 A |
 
 First table: 700 Hz current loop at standstill, 1.0 us of dead time worth 0.28 V against
-13.86 V of rail. It moves the settled current by -0 mA at the rating and -10 mA at 0.05 A -
+13.86 V of rail. It moves the settled current by 0 mA at the rating and -10 mA at 0.05 A -
 nothing - because the loop has volts to spare and the integrator absorbs a constant voltage
 error within a few periods. That is what the average-value model said it would do, and at
 this operating point it was right. What the small references show is not dead time at all:
@@ -702,7 +703,7 @@ the loop had the volts to compensate it.
 | 5.00 A | 4584 rpm | 1.200 A | 1.187 A | -13 mA |
 
 Third table: the diode drop, which the model did not have. A real leg sits a diode drop past
-the rail while a diode carries it; here that is 0.7 V. It is worth -0 mA at 5.00 A and -1 mA
+the rail while a diode carries it; here that is 0.7 V. It is worth 0 mA at 5.00 A and -1 mA
 at 0.05 A, and -13 mA at the rail - small everywhere, because the drop only acts during the
 dead interval, which is 1.0 us of a 50 us period. So the device is not what limits this loop
 either: with headroom the integrator absorbs it like the dead time, and at the rail it is a
@@ -737,6 +738,21 @@ conduct the other way. It is worth +0 mA at 5.00 A and no more than -1 mA anywhe
 sweep: the freewheel window is 1.0 us of a 50 us period, and a current that crosses zero
 inside it has the rest of the on-time to be driven back. So the device is not the reason a
 small reference cannot be held either; the measurement instant and the ripple are.
+
+| reference | sample at | 0 us blanking | 1 us blanking | 2 us blanking | 5 us blanking |
+| --- | --- | --- | --- | --- | --- |
+| 5.00 A | start of on | 5.224 A | 5.213 A * | 5.202 A * | 5.165 A * |
+| 5.00 A | middle of on | 4.996 A | 4.996 A | 4.996 A | 4.996 A |
+| 0.05 A | start of on | 0.396 A | 0.367 A * | 0.320 A * | 0.229 A * |
+| 0.05 A | middle of on | 0.031 A | 0.031 A | 0.031 A | 0.031 A |
+
+Sixth table: the blanking window, which is why a drive does not sample at the edge. Sampling
+at the start of the on interval settles 5.224 A for a 5.00 A reference with no blanking and
+5.165 A with 5 us of it - the blanking pushes the sample up the ramp and recovers part of
+the bias, but it cannot reach the middle of a 24.5 us on interval. The centre-aligned sample
+does not move at all across the same range (4.996 A), because the blanking never reaches it.
+So the blanking is not a cost on top of the sampling choice; it is the reason the choice is
+the middle.
 ```
 
 ## Field weakening above base speed
@@ -950,7 +966,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 151 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 153 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -987,8 +1003,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   worth +1 mA at 1 A and -13 mA at the rail: it acts only during the dead interval, a 50th of the
   period, so it is a tenth of what the dead time costs even where the loop cannot compensate it. The
   diode's one-way conduction is modelled too, and worth no more than a milliamp at these currents.
-  What is left absent is the blanking window around each edge and any real current-sense filter: the
-  model measures the current at an instant, and the instant is a parameter (`sample_phase`). That
+  The blanking window around each edge is in the model too (`blanking_s`), and it is why the sample
+  belongs in the middle: at 5 us of blanking an edge sample moves from 5.224 A to 5.165 A, while a
+  centre-aligned sample does not move at all, because the blanking never reaches it. What is still
+  absent is a real current-sense filter: the model measures the current at an instant, and the
+  instant is a parameter (`sample_phase`). That
   parameter is not a detail - sampling at the start of the on interval settles a 5 A reference at
   5.224 A and at the end at 4.763 A, against 4.996 A at the middle - so a real drive's sample point
   is a bias of half the ripple that no tuning can remove. Where the crossover distortion comes from,

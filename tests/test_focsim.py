@@ -836,6 +836,19 @@ check("the diode stopping the current at zero is worth no more than a milliamp h
       all(abs(r["change_ma"]) <= 5.0 for r in _sw["reverse"]),
       "range %+.0f to %+.0f mA" % (min(r["change_ma"] for r in _sw["reverse"]),
                                    max(r["change_ma"] for r in _sw["reverse"])))
+_sw_blank = {}
+for _r in _sw["blanking"]:
+    _sw_blank[(_r["i_ref"], _r["phase"], _r["blanking_s"])] = _r
+check("blanking moves an edge sample toward the mean and leaves a centre sample alone",
+      _sw_blank[(5.0, 0.0, 5e-6)]["settled_a"] < _sw_blank[(5.0, 0.0, 0.0)]["settled_a"]
+      and abs(_sw_blank[(5.0, 0.5, 5e-6)]["settled_a"] - _sw_blank[(5.0, 0.5, 0.0)]["settled_a"]) < 1e-9,
+      "%.3f -> %.3f A at the edge, %.3f A in the middle"
+      % (_sw_blank[(5.0, 0.0, 0.0)]["settled_a"], _sw_blank[(5.0, 0.0, 5e-6)]["settled_a"],
+         _sw_blank[(5.0, 0.5, 5e-6)]["settled_a"]))
+check("and blanking never reaches a centre-aligned sample at this duty",
+      not _sw_blank[(5.0, 0.5, 5e-6)]["sample_blanked"]
+      and _sw_blank[(5.0, 0.0, 1e-6)]["sample_blanked"],
+      "edge sample pushed at 1 us, centre sample untouched at 5 us")
 check("the README carries the switching tables verbatim",
       switching.to_markdown(_sw) in _readme)
 
