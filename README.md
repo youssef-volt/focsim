@@ -185,16 +185,27 @@ python3 -m focsim adapt
 ```
 
 ```
-Current loop designed at 700 Hz on servo-small, then run on three bus voltages. Fixed is the 700 Hz
+Current loop designed at 700 Hz on servo-small, then run on each bus voltage. Fixed is the 700 Hz
 design everywhere; scheduled is the same rule with the highest bandwidth that bus can fund, never
 more than the design asked for.
 
-| bus | scheduled design | fixed: rise | fixed: overshoot | fixed: error | scheduled: rise | scheduled: overshoot | scheduled: error |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 6 V | 255 Hz | 700 us | 0.0% | -0.000 A | 1100 us | 0.0% | -0.000 A |
-| 9 V | 637 Hz | 200 us | 7.9% | -0.000 A | 200 us | 3.6% | -0.000 A |
-| 12 V | 700 Hz | 200 us | 7.9% | -0.000 A | 200 us | 7.9% | -0.000 A |
-| 15 V | 700 Hz | 200 us | 7.9% | -0.000 A | 200 us | 7.9% | -0.000 A |
+The design, unchanged, on each bus:
+
+| bus | bandwidth | rise | overshoot | steady error |
+| --- | --- | --- | --- | --- |
+| 6 V | 700 Hz | 700 us | 0.0% | -0.000 A |
+| 9 V | 700 Hz | 200 us | 7.9% | -0.000 A |
+| 12 V | 700 Hz | 200 us | 7.9% | -0.000 A |
+| 15 V | 700 Hz | 200 us | 7.9% | -0.000 A |
+
+The design made at that bus:
+
+| bus | bandwidth | rise | overshoot | steady error |
+| --- | --- | --- | --- | --- |
+| 6 V | 255 Hz | 1100 us | 0.0% | -0.000 A |
+| 9 V | 637 Hz | 200 us | 3.6% | -0.000 A |
+| 12 V | 700 Hz | 200 us | 7.9% | -0.000 A |
+| 15 V | 700 Hz | 200 us | 7.9% | -0.000 A |
 ```
 
 The schedule does not recover the volts, and at the worst bus it is slower than the design it

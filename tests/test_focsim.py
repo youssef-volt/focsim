@@ -956,7 +956,7 @@ check("at the 6 ms window the section uses, the filter order is not resolved",
 
 # the gain schedule: the README block is the command's own output, and the two claims it makes are
 # checked here rather than asserted
-_ad = adapt.sweep(motor_mod.get("servo-small"), 700.0, buses=(6.0, 9.0, 12.0))
+_ad = adapt.sweep(motor_mod.get("servo-small"), 700.0)
 _ad_md = adapt.to_markdown(_ad, "servo-small")
 check("the README carries the gain-schedule table verbatim", _ad_md in _readme,
       "table missing from README" if _ad_md not in _readme else "")

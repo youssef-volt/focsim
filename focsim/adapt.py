@@ -63,23 +63,27 @@ def sweep(motor, bandwidth_hz=700.0, buses=BUSES, i_ref=5.0, wm=0.0, t_end=0.006
 
 
 def to_markdown(rep, motor_name=None, t_end=0.006):
+    """Two tables rather than one: eight columns of numbers do not fit a page, and a clipped table
+    is worse than two short ones."""
     lines = [textwrap.fill(
-        "Current loop designed at %.0f Hz on %s, then run on three bus voltages. Fixed is the %.0f Hz "
+        "Current loop designed at %.0f Hz on %s, then run on each bus voltage. Fixed is the %.0f Hz "
         "design everywhere; scheduled is the same rule with the highest bandwidth that bus can fund, "
         "never more than the design asked for."
-        % (rep["design_hz"], motor_name or "the motor", rep["design_hz"]), width=100), "",
-             "| bus | scheduled design | fixed: rise | fixed: overshoot | fixed: error "
-             "| scheduled: rise | scheduled: overshoot | scheduled: error |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
-    for r in rep["rows"]:
-        cells = []
-        for tag in ("fixed", "scheduled"):
+        % (rep["design_hz"], motor_name or "the motor", rep["design_hz"]), width=100), ""]
+    for tag, title in (("fixed", "The design, unchanged, on each bus"),
+                       ("scheduled", "The design made at that bus")):
+        lines += ["%s:" % title, "",
+                  "| bus | bandwidth | rise | overshoot | steady error |",
+                  "| --- | --- | --- | --- | --- |"]
+        for r in rep["rows"]:
             row = r["rows"].get(tag)
             if row is None:
-                cells += ["-", "-", "-"]
+                lines.append("| %.0f V | no bandwidth fits | - | - | - |" % r["vmax"])
                 continue
             rise = ("%.0f us" % (1e6 * row["rise_s"]) if row["rise_s"] is not None
                     else "not within %.0f ms" % (1e3 * t_end))
-            cells += [rise, "%.1f%%" % row["overshoot_pct"], "%+.3f A" % row["error_a"]]
-        lines.append("| %.0f V | %.0f Hz | %s |" % (r["vmax"], r["fits_hz"], " | ".join(cells)))
-    return "\n".join(lines)
+            lines.append("| %.0f V | %.0f Hz | %s | %.1f%% | %+.3f A |"
+                         % (r["vmax"], row["bandwidth_hz"], rise, row["overshoot_pct"],
+                            row["error_a"]))
+        lines.append("")
+    return "\n".join(lines).rstrip()
