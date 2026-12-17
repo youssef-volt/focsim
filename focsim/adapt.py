@@ -87,3 +87,68 @@ def to_markdown(rep, motor_name=None, t_end=0.006):
                             row["error_a"]))
         lines.append("")
     return "\n".join(lines).rstrip()
+
+
+#: copper's temperature coefficient, 1/K. Assumed, and it is the only thing here that changes with
+#: heat: a real winding's magnets weaken a little too, but the resistance is the term that moves the
+#: loop, and it moves it by 40% between a cold bench and a hot one.
+ALPHA_COPPER = 0.0039
+
+#: winding temperatures to report, degrees C. The first is the bench the parameters were written on.
+TEMPS = (20.0, 80.0, 120.0)
+
+
+def hot_motor(motor, temp_c, ref_c=20.0, alpha=ALPHA_COPPER):
+    """The same winding at a higher temperature: only R moves."""
+    out = dict(motor)
+    out["R"] = motor["R"] * (1.0 + alpha * (temp_c - ref_c))
+    return out
+
+
+def hot_sweep(motor, temps=TEMPS, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, t_end=0.006,
+              fsw=20000.0):
+    """The loop designed cold, and the loop designed at each temperature, on the hot winding.
+
+    The design rule's integral gain is ``Ki = R*wc``, so a winding that is 40% hotter gets an
+    integral that is 40% slow if the gains were computed cold, and the proportional gain is right
+    either way because it does not contain R. That is the whole prediction; the table is what the
+    simulation does with it.
+    """
+    cold = loops.current_pi(motor, bandwidth_hz)
+    rows = []
+    for temp in temps:
+        plant = hot_motor(motor, temp)
+        hot = loops.current_pi(plant, bandwidth_hz)
+        need = sim.headroom_requirement(plant, bandwidth_hz, i_ref, wm=wm)
+        row = {"temp_c": temp, "R_ohm": plant["R"], "ki_ratio": hot["Ki"] / cold["Ki"],
+               "v_required": need["v_required"], "vmax": need["vmax"],
+               "voltage_bound": need["v_required"] > need["vmax"], "rows": {}}
+        for tag, g in (("cold", cold), ("hot", hot)):
+            res = sim.sim_current_step(plant, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                                       vmax=plant["vmax"], wm=wm, gains=(g["Kp"], g["Ki"]))
+            mt = metrics.step_metrics(res["trace"], "i", i_ref)
+            row["rows"][tag] = {"rise_s": mt.get("rise_s"), "overshoot_pct": mt.get("overshoot_pct"),
+                                "settling_s": mt.get("settling_s"), "error_a": mt.get("error")}
+        rows.append(row)
+    return {"design_hz": bandwidth_hz, "i_ref": i_ref, "alpha": ALPHA_COPPER, "rows": rows}
+
+
+def hot_markdown(rep, motor_name=None, t_end=0.006):
+    lines = [textwrap.fill(
+        "Current loop designed at %.0f Hz on the winding at 20 C, then run on the same winding at %s "
+        "C. Cold gains are the design's, unchanged; hot gains are the same rule with that "
+        "temperature's resistance. Copper's coefficient is assumed at %.4f per K."
+        % (rep["design_hz"], ", ".join("%.0f" % r["temp_c"] for r in rep["rows"]), rep["alpha"]),
+        width=100), "",
+        "| winding | R | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |",
+        "| --- | --- | --- | --- | --- | --- |"]
+    for r in rep["rows"]:
+        cells = []
+        for tag in ("cold", "hot"):
+            row = r["rows"][tag]
+            cells.append("%.0f us" % (1e6 * row["rise_s"]) if row["rise_s"] is not None
+                         else "not within %.0f ms" % (1e3 * t_end))
+        lines.append("| %.0f C | %.1f mOhm | %.2fx | %.1f V | %s | %s |"
+                     % (r["temp_c"], 1e3 * r["R_ohm"], r["ki_ratio"], r["v_required"],
+                        cells[0], cells[1]))
+    return "\n".join(lines)

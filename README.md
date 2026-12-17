@@ -224,6 +224,46 @@ under the load the loop itself draws, and there is no source impedance here, so 
 that stays at 6 V. And the schedule needs the bus voltage measured, which is a sensor this package
 does not model.
 
+### What a hot winding does to the same loop
+
+The schedule above assumes the winding's resistance is a number you know. It is a number that moves:
+copper's coefficient is about 0.39% per kelvin, so a winding at 120 C has 39% more resistance than the
+one the parameters were written on at 20 C. The design rule's integral gain is `Ki = R*wc`, so a cold
+design on a hot winding has an integral that is 39% slow, while `Kp = L*wc` does not contain R at all.
+`adapt --hot` runs both: the cold gains on the hot winding, and the same rule redesigned at that
+temperature's resistance.
+
+```bash
+python3 -m focsim adapt --hot
+```
+
+```
+Current loop designed at 700 Hz on the winding at 20 C, then run on the same winding at 20, 80, 120
+C. Cold gains are the design's, unchanged; hot gains are the same rule with that temperature's
+resistance. Copper's coefficient is assumed at 0.0039 per K.
+
+| winding | R | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |
+| --- | --- | --- | --- | --- | --- |
+| 20 C | 800.0 mOhm | 1.00x | 9.5 V | 600 us | 600 us |
+| 80 C | 987.2 mOhm | 1.23x | 10.4 V | 750 us | 550 us |
+| 120 C | 1112.0 mOhm | 1.39x | 11.1 V | 800 us | 550 us |
+```
+
+On the servo, which is the motor whose loop is already short of volts, heat costs the loop a third of
+its speed: 600 us of rise at 20 C, 800 us at 120 C with the cold gains, and 550 us if the gains are
+redesigned at the hot resistance - so the schedule gives back more than the heat took, and still does
+not give back the design's original 700 Hz. The volts the design asks for rise with the same heat,
+9.5 V to 11.1 V against a bus that has 6.9 V, which is why the redesigned loop is fast in simulation
+and would be voltage-bound on the real thing. On the drone the same heat is nearly invisible: 200 us
+to 250 us with the cold gains, because that loop has volts to spare and its integral was never the
+thing holding it back.
+
+What the table cannot say is what the winding's temperature actually is. Nothing here measures or
+models heat: the temperatures are inputs, the coefficient is a handbook number for copper, and a real
+motor's magnets weaken as it heats, which pulls `ke` down and moves the answer the other way. The
+resistance is also assumed uniform - one hot winding, not a hot spot in the end turns - and the bus is
+assumed to hold its voltage while the current rises.
+
 ### A current limit on the current, and what it cannot do
 
 Everything above limits the *reference*. A drive that has to keep the current inside a rating clamps
@@ -1152,7 +1192,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 168 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 171 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py

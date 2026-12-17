@@ -496,6 +496,14 @@ def cmd_fieldweakening(args):
 def cmd_adapt(args):
     """The fixed design and a scheduled one at the same sagged bus."""
     mo = motor_mod.get(args.motor)
+    if args.hot:
+        rep = adapt.hot_sweep(mo, temps=tuple(args.temps), bandwidth_hz=args.bandwidth,
+                              i_ref=args.current, t_end=args.t_end)
+        if args.json:
+            print(json.dumps(rep, indent=1))
+            return rep
+        print(adapt.hot_markdown(rep, args.motor, t_end=args.t_end))
+        return rep
     rep = adapt.sweep(mo, args.bandwidth, buses=tuple(args.buses), i_ref=args.current,
                       t_end=args.t_end)
     if args.json:
@@ -757,6 +765,10 @@ def build_parser():
     ad.add_argument("--bandwidth", type=float, default=700.0)
     ad.add_argument("--buses", type=float, nargs="+", default=list(adapt.BUSES))
     ad.add_argument("--current", type=float, default=5.0)
+    ad.add_argument("--hot", action="store_true",
+                    help="the same loop on a winding that is hotter, where R has moved")
+    ad.add_argument("--temps", type=float, nargs="+", default=list(adapt.TEMPS),
+                    help="winding temperatures to report, C")
     ad.add_argument("--t-end", type=float, default=0.006)
     ad.add_argument("--json", action="store_true")
     ad.set_defaults(func=cmd_adapt)

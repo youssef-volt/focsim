@@ -967,6 +967,20 @@ check("at the sagged bus the scheduled loop is not faster than the over-driven o
       _six["rows"]["scheduled"]["rise_s"] >= _six["rows"]["fixed"]["rise_s"],
       (_six["rows"]["scheduled"]["rise_s"], _six["rows"]["fixed"]["rise_s"]))
 
+# the hot winding: the README block is the command's own output, and the prediction it rests on is
+# checked against the simulation rather than asserted
+_hot = adapt.hot_sweep(motor_mod.get("servo-small"), bandwidth_hz=700.0)
+_hot_md = adapt.hot_markdown(_hot, "servo-small")
+check("the README carries the hot-winding table verbatim", _hot_md in _readme,
+      "table missing from README" if _hot_md not in _readme else "")
+check("a hotter winding asks for more volts and a larger integral",
+      _hot["rows"][-1]["v_required"] > _hot["rows"][0]["v_required"]
+      and _hot["rows"][-1]["ki_ratio"] > 1.0,
+      (_hot["rows"][-1]["v_required"], _hot["rows"][-1]["ki_ratio"]))
+check("the cold design is slower on the hot winding than the one redesigned there",
+      _hot["rows"][-1]["rows"]["cold"]["rise_s"] > _hot["rows"][-1]["rows"]["hot"]["rise_s"],
+      (_hot["rows"][-1]["rows"]["cold"]["rise_s"], _hot["rows"][-1]["rows"]["hot"]["rise_s"]))
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.
