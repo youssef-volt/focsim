@@ -127,7 +127,9 @@ def hot_sweep(motor, temps=TEMPS, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, t_end=0
         plant = hot_motor(motor, temp, ke_alpha=ke_alpha)
         hot = loops.current_pi(plant, bandwidth_hz)
         need = sim.headroom_requirement(plant, bandwidth_hz, i_ref, wm=wm)
+        funds = bandwidth_fitting(plant, plant["vmax"], i_ref, wm=wm)
         row = {"temp_c": temp, "R_ohm": plant["R"], "ki_ratio": hot["Ki"] / cold["Ki"],
+               "funded_hz": funds["bandwidth_hz"],
                "ke_ratio": plant["ke"] / motor["ke"], "torque_per_amp": plant["ke"] / motor["ke"],
                "v_required": need["v_required"], "vmax": need["vmax"],
                "voltage_bound": need["v_required"] > need["vmax"], "rows": {}}
@@ -149,7 +151,7 @@ def hot_markdown(rep, motor_name=None, t_end=0.006):
         "numbers rather than measurements."
         % (rep["design_hz"], ", ".join("%.0f" % r["temp_c"] for r in rep["rows"]), rep["alpha"],
            KE_ALPHA_PER_K), width=100), "",
-        "| winding | R | Ke | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |",
+        "| winding | R | Ke | volts needed | bus funds | rise, cold gains | rise, hot gains |",
         "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in rep["rows"]:
         cells = []
@@ -157,7 +159,8 @@ def hot_markdown(rep, motor_name=None, t_end=0.006):
             row = r["rows"][tag]
             cells.append("%.0f us" % (1e6 * row["rise_s"]) if row["rise_s"] is not None
                          else "not within %.0f ms" % (1e3 * t_end))
-        lines.append("| %.0f C | %.1f mOhm | %.2fx | %.2fx | %.1f V | %s | %s |"
-                     % (r["temp_c"], 1e3 * r["R_ohm"], r["ke_ratio"], r["ki_ratio"],
-                        r["v_required"], cells[0], cells[1]))
+        funds = ("%.0f Hz" % r["funded_hz"]) if r["funded_hz"] > 0.5 else "nothing"
+        lines.append("| %.0f C | %.1f mOhm | %.2fx | %.1f V | %s | %s | %s |"
+                     % (r["temp_c"], 1e3 * r["R_ohm"], r["ke_ratio"], r["v_required"],
+                        funds, cells[0], cells[1]))
     return "\n".join(lines)

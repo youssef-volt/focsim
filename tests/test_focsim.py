@@ -1001,6 +1001,10 @@ check("and the magnet side is worth more than the resistance costs at 80 C",
       (_hot_spin["rows"][1]["rows"]["cold"]["rise_s"],
        _hot_r_only["rows"][1]["rows"]["cold"]["rise_s"]))
 
+check("heat takes the bandwidth the bus can fund, and at 80 C there is none left",
+      _hot["rows"][0]["funded_hz"] > 0.0 and _hot["rows"][1]["funded_hz"] == 0.0,
+      [r["funded_hz"] for r in _hot["rows"]])
+
 # the reproduce block states how many checks there are, and a hand-written count drifts (armlab and
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.

@@ -243,11 +243,11 @@ C. Cold gains are the design's, unchanged; hot gains are the same rule at that t
 resistance. Copper is assumed at 0.0039 per K and the magnets at -0.0012 per K, both handbook
 numbers rather than measurements.
 
-| winding | R | Ke | Ki vs cold | volts needed | rise, cold gains | rise, hot gains |
+| winding | R | Ke | volts needed | bus funds | rise, cold gains | rise, hot gains |
 | --- | --- | --- | --- | --- | --- | --- |
-| 20 C | 800.0 mOhm | 1.00x | 1.00x | 12.0 V | 750 us | 750 us |
-| 80 C | 987.2 mOhm | 0.93x | 1.23x | 12.8 V | 1050 us | 950 us |
-| 120 C | 1112.0 mOhm | 0.88x | 1.39x | 13.3 V | not within 6 ms | not within 6 ms |
+| 20 C | 800.0 mOhm | 1.00x | 12.0 V | 53 Hz | 750 us | 750 us |
+| 80 C | 987.2 mOhm | 0.93x | 12.8 V | nothing | 1050 us | 950 us |
+| 120 C | 1112.0 mOhm | 0.88x | 13.3 V | nothing | not within 6 ms | not within 6 ms |
 ```
 
 Heat is two effects pulling opposite ways, and the table runs at 2000 rpm because at standstill the
@@ -258,10 +258,13 @@ of 13.3 V, and at 80 C its rise time goes from 1050 us to 1550 us: the weaker ma
 back a third of the volts the resistance took. Heat is therefore not simply bad for a current loop -
 it is bad for the integral and good for the headroom, and which one wins depends on the speed.
 
-At 120 C with the cold gains the step does not reach 90% inside the 6 ms window at all, on either
-model: at that temperature and that speed the bus is in charge, not the loop. Redesigning at the hot
-resistance is what keeps the loop from being worse than it has to be, and at 80 C that is worth 100 us
-(950 against 1050).
+The bus column is a loop that is already out of volts. At 2000 rpm this motor's bus has 0.4 V of room
+at 20 C, which funds 53 Hz of bandwidth against the 700 Hz the design asks for, and by 80 C the room
+is negative: the bus funds nothing at all, and no gain schedule can change that. At 120 C the step
+does not reach 90% inside the 6 ms window on either model. Redesigning at the hot resistance still
+helps where there is room to help - at 80 C it is worth 100 us, 950 against 1050 - but the honest
+reading of this table is that a current loop's thermal problem at speed is a voltage problem, and the
+schedule is the smaller half of it.
 
 What the table cannot say is what the winding's temperature actually is. Nothing here measures or
 models heat: the temperatures are inputs, the coefficient is a handbook number for copper, and a real
@@ -1197,7 +1200,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 173 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 174 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
