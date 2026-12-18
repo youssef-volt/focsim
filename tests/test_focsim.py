@@ -1159,6 +1159,17 @@ check("and the rating itself is short-term on this motor",
 check("the README quotes the field-weakening hold table",
       "| electrical speed | id | total current |" in _readme)
 
+# 51. an observer beats a difference on noise, and has a bandwidth edge
+_obs = encoder.observer_sweep()
+check("the observer is quieter than a difference up to 100 Hz and noisier by 200",
+      all(r["noise_rad_s"] < r["difference_noise_rad_s"] for r in _obs["rows"][:3])
+      and _obs["rows"][3]["noise_rad_s"] > _obs["rows"][3]["difference_noise_rad_s"],
+      [(r["bandwidth_hz"], round(r["noise_rad_s"], 3)) for r in _obs["rows"]])
+check("and its noise rises with the bandwidth, which is the trade it offers",
+      all(a["noise_rad_s"] < b["noise_rad_s"] for a, b in zip(_obs["rows"], _obs["rows"][1:])),
+      [round(r["noise_rad_s"], 3) for r in _obs["rows"]])
+check("the README quotes the observer table", "| observer bandwidth | speed noise |" in _readme)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

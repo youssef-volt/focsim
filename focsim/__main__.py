@@ -825,6 +825,10 @@ def build_parser():
                     help="speed loop bandwidth the ripple is judged against, Hz")
     en.add_argument("--json", action="store_true")
     en.set_defaults(func=cmd_encoder)
+
+    ob = sub.add_parser("observer", help="a tracking observer against the differenced speed estimate")
+    ob.add_argument("--bandwidths", type=float, nargs="+", default=[20.0, 50.0, 100.0, 200.0])
+    ob.set_defaults(func=cmd_observer)
     ad.add_argument("--t-end", type=float, default=0.006)
     ad.add_argument("--json", action="store_true")
     ad.set_defaults(func=cmd_adapt)
@@ -953,6 +957,14 @@ def cmd_encoder(args):
              100.0 * worst["sigma_w"] / 10.0, args.bandwidth, worst["ripple_ratio"],
              best["counts_per_rev"], 1000.0 * best["period_s"], best["ripple_ratio"]))
     return rows
+
+
+def cmd_observer(args):
+    """A tracking observer against the differenced speed estimate."""
+    from . import encoder
+    rep = encoder.observer_sweep(bandwidths_hz=tuple(args.bandwidths))
+    print(encoder.observer_markdown(rep))
+    return rep
 
 
 def main(argv=None):

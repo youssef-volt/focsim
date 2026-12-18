@@ -55,6 +55,72 @@ def simulate_noise(counts_per_rev, period_s, speed_rad_s, samples=1, trials=4000
     return float(np.std(estimate))
 
 
+def tracking_observer(counts_per_rev, period_s, speed_rad_s, bandwidth_hz, samples=1,
+                      trials=2000, seed=0):
+    """A model-based speed estimate: a double pole on the position error, instead of a difference.
+
+    The differenced estimate throws away everything the model knows - that the position it is reading
+    came from a shaft that has to obey its own dynamics - so it converts quantisation straight into
+    speed noise. A tracking observer carries a position and a speed state and corrects both from the
+    position error, with both poles at ``bandwidth_hz``:
+
+        e = theta_meas - theta_hat
+        theta_hat += (w_hat + 2 w_o e) T
+        w_hat     += (w_o^2 e) T
+
+    Its noise falls with the bandwidth and its lag rises, which is the trade the difference estimator
+    does not offer at all: this returns both, so the comparison is like for like.
+    """
+    from . import metrics
+    w_o = 2.0 * math.pi * bandwidth_hz
+    rng = np.random.default_rng(seed)
+    q = 2.0 * math.pi / counts_per_rev
+    steps = 200
+    noise = []
+    lags = []
+    for _ in range(trials):
+        theta_true = 0.0
+        theta_hat = 0.0
+        w_hat = speed_rad_s
+        est = []
+        for _ in range(steps):
+            theta_true += speed_rad_s * period_s
+            measured = q * math.floor(theta_true / q + rng.random())
+            e = measured - theta_hat
+            theta_hat += (w_hat + 2.0 * w_o * e) * period_s
+            w_hat += (w_o * w_o * e) * period_s
+            est.append(w_hat)
+        tail = np.asarray(est[len(est) // 2:])
+        noise.append(float(tail.std()))
+        lags.append(speed_rad_s - float(tail.mean()))
+    return {"bandwidth_hz": bandwidth_hz, "counts_per_rev": counts_per_rev,
+            "period_s": period_s, "noise_rad_s": float(np.median(noise)),
+            "lag_rad_s": float(np.median(lags)),
+            "difference_noise_rad_s": speed_noise_rad_s(counts_per_rev, period_s, samples)}
+
+
+def observer_sweep(counts_per_rev=4096, period_s=1e-3, speed_rad_s=10.0,
+                   bandwidths_hz=(20.0, 50.0, 100.0, 200.0)):
+    """The observer's noise against its lag, beside the differenced estimate's own floor.
+
+    The bandwidths stop at 200 Hz because the discrete observer has a stability edge just above it:
+    with both poles at ``w_o`` the update is stable while ``w_o T`` is small, and by 300 Hz - ``w_o T``
+    of 1.9 - the noise has run away and the estimate is useless. That is a property of this
+    implementation, not of observers, and it is the first thing to check before using one.
+    """
+    rows = [tracking_observer(counts_per_rev, period_s, speed_rad_s, bw) for bw in bandwidths_hz]
+    return {"rows": rows, "speed_rad_s": speed_rad_s}
+
+
+def observer_markdown(rep):
+    lines = ["| observer bandwidth | speed noise | speed lag | differenced estimate noise |",
+             "| ---: | ---: | ---: | ---: |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f Hz | %.3f rad/s | %.4f rad/s | %.2f rad/s |" % (
+            r["bandwidth_hz"], r["noise_rad_s"], r["lag_rad_s"], r["difference_noise_rad_s"]))
+    return "\n".join(lines)
+
+
 def bandwidth_for_ripple(motor, counts_per_rev, period_s, ripple_fraction=RIPPLE_FRACTION,
                          samples=1):
     """The speed-loop bandwidth whose estimate noise stays inside a torque-ripple budget, Hz.

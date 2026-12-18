@@ -730,6 +730,38 @@ only where the loop has no headroom left. That is the same story the dead time t
 non-ideality is invisible until the design is pressed, and then it is the last few percent that
 decide the current.
 
+## An observer instead of a difference, and the bandwidth it can be run at
+
+The encoder section measures what the differenced estimate costs, and the Limits say a real observer's
+own dynamics are absent. An observer throws away nothing the model knows: it carries a position and a
+speed state and corrects both from the position error, with both poles at a chosen bandwidth.
+
+```bash
+python3 -m focsim observer
+```
+```
+| observer bandwidth | speed noise | speed lag | differenced estimate noise |
+| ---: | ---: | ---: | ---: |
+| 20 Hz | 0.015 rad/s | 0.0000 rad/s | 0.63 rad/s |
+| 50 Hz | 0.071 rad/s | 0.0002 rad/s | 0.63 rad/s |
+| 100 Hz | 0.274 rad/s | -0.0002 rad/s | 0.63 rad/s |
+| 200 Hz | 1.921 rad/s | -0.0015 rad/s | 0.63 rad/s |
+```
+
+On a 4096-count encoder at a 1 ms period the observer at 20 Hz gives 0.015 rad/s of speed noise against
+the differenced estimate's 0.63, a factor of forty, and it still gives 0.274 at 100 Hz where the
+difference has not improved at all. By 200 Hz it is noisier than the difference, so the useful band is
+below about 150 Hz: the difference estimator has no knob at all, and this one trades noise against lag
+along a curve the designer chooses, which is worth having as long as the choice is made inside the band.
+
+The lag column is what that costs, and it is smaller than expected at these bandwidths - a few
+milliradians per second at 200 Hz - because the shaft is running at constant speed in this test. What
+the column does not show is the stability edge: the bandwidths stop at 200 Hz because at 300 the noise
+has run away and the estimate is useless, and at 400 it is numerically nonsense. A double-pole observer
+on a 1 ms sample is stable only while `w_o T` is small, and this implementation's edge is between 200
+and 300 Hz, which is 1.3 to 1.9 in `w_o T`. Anyone using it needs that edge measured on their own
+sample rate before they trust a number out of it.
+
 ## The margin the loop actually has, which is not the analytic one
 
 `loops.margins` evaluates a continuous transfer function, so the phase margin it reports belongs to a
@@ -1523,7 +1555,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 210 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 213 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1579,7 +1611,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   5.224 A and at the end at 4.763 A, against 4.996 A at the middle - so a real drive's sample point
   is a bias of half the ripple that no tuning can remove. Where the crossover distortion comes from,
   then, is the measurement instant plus the ripple, not the device.
-- **The sensing model is three knobs, and all three are coarse.** Current-sense noise is Gaussian
+- **The sensing model is three knobs, and all three are coarse - the speed estimate from an encoder is
+  priced in the encoder section, and the section above prices the observer that replaces it: 0.015 rad/s
+  of noise at a 20 Hz observer against 0.63 for a plain difference, with a stability edge between 200
+  and 300 Hz at a 1 ms sample.** Current-sense noise is Gaussian
   with an assumed level, the filter is first order, and a delay can be put on the current the
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer
   loop reads (`speed_delay_steps`). The current delay is in both the single current loop and the
