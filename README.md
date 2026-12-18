@@ -668,6 +668,50 @@ motor dict, it is not a second model.
 When nothing meets the target the command says so instead of returning the closest attempt, and
 when the step runs into the bus it prints the peak voltage against the limit.
 
+## The margin the loop actually has, which is not the analytic one
+
+`loops.margins` evaluates a continuous transfer function, so the phase margin it reports belongs to a
+loop nobody builds: a real current loop samples, holds the voltage over the period, and applies it a
+sample late. `current_loop_z` discretises the plant exactly for a zero-order hold - `G(z) =
+(1/R)(1-a)/(z-a)` with `a = exp(-T R/L)` - puts the PI in velocity form with one sample of delay, and
+evaluates the open loop at `z = exp(s T)`, so the same `margins` code reads both.
+
+Three designs on the small servo motor, each beside the same design clocked at three switching
+frequencies:
+
+```
+| design | sampling | sampling ratio | sampled phase margin | crossover |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 Hz (continuous 90 deg) | 1000 Hz | 10x | 39.5 deg | 110 Hz |
+| 100 Hz (continuous 90 deg) | 2000 Hz | 20x | 68.3 deg | 104 Hz |
+| 100 Hz (continuous 90 deg) | 20000 Hz | 200x | 88.1 deg | 100 Hz |
+
+| design | sampling | sampling ratio | sampled phase margin | crossover |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 Hz (continuous 90 deg) | 1000 Hz | 5x | -92.5 deg | 352 Hz |
+| 200 Hz (continuous 90 deg) | 2000 Hz | 10x | 37.6 deg | 234 Hz |
+| 200 Hz (continuous 90 deg) | 20000 Hz | 100x | 86.1 deg | 202 Hz |
+
+| design | sampling | sampling ratio | sampled phase margin | crossover |
+| ---: | ---: | ---: | ---: | ---: |
+| 700 Hz (continuous 90 deg) | 1000 Hz | 1x | none | - |
+| 700 Hz (continuous 90 deg) | 2000 Hz | 3x | none | - |
+| 700 Hz (continuous 90 deg) | 20000 Hz | 29x | 72.0 deg | 739 Hz |
+```
+
+The continuous answer is 90 degrees for all three, and it is the same answer at every sampling rate,
+because it does not know the rate exists. The sampled answer depends on the ratio of the switching
+frequency to the design bandwidth, and it is brutal at small ratios: a 200 Hz design clocked at 1 kHz
+has no margin at all, and a 700 Hz design needs 29x before it has any. The crossover moves too - the
+200 Hz design crosses at 352 Hz when clocked at 1 kHz against 202 Hz in the continuous model, which is
+what a loop that is losing phase does.
+
+The simulation agrees, which is the check that matters: on the same step, the 200 Hz design clocked
+at 1 kHz overshoots by a factor of twenty-five and the 700 Hz one does not settle at all, while at
+20 kHz the same designs overshoot 0 and 7.9 percent. So the practical rule this repository was
+implicitly using - a control period of tens of microseconds - is not a convenience, it is what makes
+the analytic margin mean anything.
+
 ## What the sensor costs
 
 Every number above comes from a clean current measurement. A real drive reads the current through
@@ -1417,7 +1461,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 201 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 204 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1512,7 +1556,13 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   first (600 us at 12 V against the 500 us the bandwidth implies) and the steady value after that
   (4.33 A on a 5 A reference at 6 V, never reaching 90%). Nothing here adapts, and a real drive
   would either derate the bandwidth or raise the bus.
-- **The margins are analytic, the overshoot is simulated.** They agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%, because the simulation also contains the sampling and the voltage limit.
+- **The margins are analytic, the overshoot is simulated, and the analytic ones ignore sampling.** They
+  agree in shape, not to the degree: the 1 kHz design predicts 54 degrees and still overshoots 31%,
+  because the simulation also contains the sampling and the voltage limit. The section above prices the
+  sampling half of that: `current_loop_z` gives the sampled-data margin, and it is not the continuous
+  one - a 200 Hz design clocked at 1 kHz has no margin at all, and the simulation goes unstable to
+  match. The analytic margins in this README are continuous-time and are optimistic by however much
+  the switching ratio costs.
 - **The autotune recording is synthetic.** It is made by the same first-order model that is then
   fitted to it, so the errors in that section are a floor, not an accuracy claim for a real winding:
   saturation, temperature and a d axis are all absent from the recording.

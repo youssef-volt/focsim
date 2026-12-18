@@ -53,6 +53,59 @@ def speed_loop(motor, Kp, Ki, s, current_bandwidth_hz, delay_s=0.0):
     return loop
 
 
+def current_loop_z(motor, Kp, Ki, fsw, delay_samples=1):
+    """The same current loop as the digital one that actually runs, as a function of s = jw.
+
+    The continuous ``current_loop`` has no sampling in it, so its margins are the margins of a loop
+    nobody builds. This discretises the plant exactly for a zero-order hold - ``G(z) = (1/R)(1-a)/(z-a)``
+    with ``a = exp(-T R/L)`` - puts the PI in velocity form with ``delay_samples`` of transport delay,
+    and evaluates the open loop at ``z = exp(s T)``. The result plugs into ``margins`` unchanged, so the
+    two answers are read by the same code.
+    """
+    T = 1.0 / fsw
+    a = math.exp(-T * motor["R"] / motor["L"])
+    g_plant = (1.0 - a) / motor["R"]
+
+    def tf(s):
+        z = cmath.exp(s * T)
+        plant = g_plant / (z - a)
+        pi = Kp + Ki * T * z / (z - 1.0)
+        return pi * plant / (z ** delay_samples)
+
+    return tf
+
+
+#: switching frequencies a design might be clocked at, Hz
+FSW_ROWS = (1000.0, 2000.0, 20000.0)
+
+
+def sampled_margins(motor, bandwidth_hz, fsw_rows=FSW_ROWS, delay_samples=1):
+    """Continuous margin beside the margin of the same design clocked at each switching frequency."""
+    g = current_pi(motor, bandwidth_hz)
+    cont = margins(lambda s: current_loop(motor, g["Kp"], g["Ki"], s))
+    rows = []
+    for fsw in fsw_rows:
+        m = margins(current_loop_z(motor, g["Kp"], g["Ki"], fsw, delay_samples),
+                    f_max=0.49 * fsw)
+        rows.append({"fsw_hz": fsw, "phase_margin_deg": m["phase_margin_deg"],
+                     "crossover_hz": m["crossover_hz"], "ratio": fsw / bandwidth_hz,
+                     "stable": m["phase_margin_deg"] is not None
+                     and m["phase_margin_deg"] > 0.0})
+    return {"design_hz": bandwidth_hz, "continuous_pm_deg": cont["phase_margin_deg"],
+            "continuous_crossover_hz": cont["crossover_hz"], "rows": rows}
+
+
+def sampled_markdown(rep):
+    out = ["| design | sampling | sampling ratio | sampled phase margin | crossover |",
+           "| ---: | ---: | ---: | ---: | ---: |"]
+    for r in rep["rows"]:
+        pm = "%.1f deg" % r["phase_margin_deg"] if r["phase_margin_deg"] is not None else "none"
+        xo = "%.0f Hz" % r["crossover_hz"] if r["crossover_hz"] is not None else "-"
+        out.append("| %.0f Hz (continuous %.0f deg) | %.0f Hz | %.0fx | %s | %s |" % (
+            rep["design_hz"], rep["continuous_pm_deg"], r["fsw_hz"], r["ratio"], pm, xo))
+    return "\n".join(out)
+
+
 def margins(tf, f_min=1.0, f_max=200000.0, points=4000):
     """Phase margin, gain margin and crossover frequency from a numeric sweep of the open loop.
 

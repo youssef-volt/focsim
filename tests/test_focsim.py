@@ -1121,6 +1121,20 @@ check("the README quotes the encoder table",
           in _readme for r in _rows_e),
       [(r["counts_per_rev"], r["period_s"]) for r in _rows_e])
 
+# 42. the sampled-data margin: it approaches the continuous one as the switching ratio rises
+_samp = loops.sampled_margins(motor_mod.get("servo-small"), 100.0)
+check("the sampled margin rises with the switching ratio towards the continuous one",
+      _samp["rows"][0]["phase_margin_deg"] < _samp["rows"][1]["phase_margin_deg"]
+      < _samp["rows"][-1]["phase_margin_deg"] < _samp["continuous_pm_deg"] + 1.0,
+      [r["phase_margin_deg"] for r in _samp["rows"]])
+_fast = loops.sampled_margins(motor_mod.get("servo-small"), 200.0)
+check("a design clocked below ten times its bandwidth has no margin, and the simulation agrees",
+      _fast["rows"][0]["stable"] is False
+      and loops.sampled_margins(motor_mod.get("servo-small"), 200.0)["rows"][-1]["stable"] is True,
+      [(r["fsw_hz"], r["stable"]) for r in _fast["rows"]])
+check("the README quotes the sampled margin tables",
+      all(("| %.0f Hz (continuous" % bw) in _readme for bw in (100.0, 200.0, 700.0)))
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
