@@ -354,7 +354,9 @@ const PRESETS = {
   "J_kgm2": 5e-06,
   "B_nms": 1e-06,
   "vdc_v": 16.8,
-  "pole_pairs": 7
+  "pole_pairs": 7,
+  "rth_k_per_w": 3.5,
+  "cth_j_per_k": 45.0
  },
  "5065-hub": {
   "label": "5065 hub motor (small vehicle)",
@@ -364,7 +366,9 @@ const PRESETS = {
   "J_kgm2": 0.0012,
   "B_nms": 0.0002,
   "vdc_v": 48.0,
-  "pole_pairs": 7
+  "pole_pairs": 7,
+  "rth_k_per_w": 1.5,
+  "cth_j_per_k": 120.0
  },
  "servo-small": {
   "label": "small servo motor (high resistance)",
@@ -374,7 +378,9 @@ const PRESETS = {
   "J_kgm2": 2e-05,
   "B_nms": 5e-06,
   "vdc_v": 12.0,
-  "pole_pairs": 4
+  "pole_pairs": 4,
+  "rth_k_per_w": 6.0,
+  "cth_j_per_k": 25.0
  }
 };
 const state = { motor: "2207-drone", bw: 1000, delay: 2, load: 0.02, weFrac: 0.75 };

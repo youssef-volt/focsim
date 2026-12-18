@@ -11,7 +11,7 @@ import argparse
 import json
 import os
 
-from . import adapt, autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching
+from . import adapt, autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -801,6 +801,18 @@ def build_parser():
                     help="the same loop on a winding that is hotter, where R has moved")
     ad.add_argument("--temps", type=float, nargs="+", default=list(adapt.TEMPS),
                     help="winding temperatures to report, C")
+
+    wd = sub.add_parser("winding", help="how long a current can be held before the winding is hot")
+    wd.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
+    wd.add_argument("--currents", type=float, nargs="+", default=[2.0, 5.0, 10.0, 20.0, 30.0])
+    wd.add_argument("--limit", type=float, default=winding.CLASS_LIMITS["B"],
+                    help="winding temperature to stop at, C: 130 is class B")
+    wd.add_argument("--ambient", type=float, default=winding.AMBIENT_C)
+    wd.add_argument("--bandwidth", type=float, default=700.0)
+    wd.add_argument("--speed-rpm", type=float, default=0.0)
+    wd.add_argument("--results", default="results")
+    wd.add_argument("--json", action="store_true")
+    wd.set_defaults(func=cmd_winding)
     ad.add_argument("--t-end", type=float, default=0.006)
     ad.add_argument("--json", action="store_true")
     ad.set_defaults(func=cmd_adapt)
@@ -873,6 +885,36 @@ def build_parser():
     t.add_argument("--json", action="store_true")
     t.set_defaults(func=cmd_tune)
     return p
+
+
+def cmd_winding(args):
+    """How long a current can be held before the winding reaches its insulation limit."""
+    mo = motor_mod.get(args.motor)
+    wm = args.speed_rpm * 2.0 * math.pi / 60.0
+    rep = winding.duty(mo, tuple(args.currents), args.limit, ambient_c=args.ambient,
+                       bandwidth_hz=args.bandwidth, wm=wm)
+    rep["motor"] = args.motor
+    path = os.path.join(args.results, "winding.json")
+    os.makedirs(args.results, exist_ok=True)
+    saved = {}
+    if os.path.exists(path):
+        with open(path) as fh:
+            saved = json.load(fh)
+    saved[args.motor] = rep
+    with open(path, "w") as fh:
+        json.dump(saved, fh, indent=1)
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print("%s, ambient %.0f C, limit %.0f C, design %.0f Hz" % (
+        mo["label"], args.ambient, args.limit, args.bandwidth))
+    print(winding.to_markdown(rep, args.motor))
+    print("")
+    print("Heat is i^2 R(T) into one thermal resistance and capacity, with copper's own coefficient on "
+          "R; both thermal parameters are assumed, not measured, and there is no airflow, no iron loss "
+          "and no hot spot inside the slot. The bandwidth column is the same design rule the rest of "
+          "this package uses, evaluated on the winding at its limit.")
+    return rep
 
 
 def main(argv=None):

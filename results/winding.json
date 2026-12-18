@@ -1,0 +1,71 @@
+{
+ "servo-small": {
+  "limit_c": 130.0,
+  "ambient_c": 25.0,
+  "bandwidth_hz": 700.0,
+  "wm": 0.0,
+  "rows": [
+   {
+    "current_a": 2.0,
+    "steady_c": 46.15876859206538,
+    "time_to_limit_s": null,
+    "r_ratio_at_limit": 1.4289999999999998,
+    "v_steady_at_limit": 2.2864,
+    "vmax": 6.92820323027551,
+    "voltage_bound_at_limit": false,
+    "funded_hz_at_limit": 1477.5318579165496,
+    "design_hz": 700.0,
+    "design_funded": true
+   },
+   {
+    "current_a": 5.0,
+    "steady_c": 254.962406013625,
+    "time_to_limit_s": 172.0,
+    "r_ratio_at_limit": 1.4289999999999998,
+    "v_steady_at_limit": 5.716,
+    "vmax": 6.92820323027551,
+    "voltage_bound_at_limit": false,
+    "funded_hz_at_limit": 154.34250890424832,
+    "design_hz": 700.0,
+    "design_funded": false
+   },
+   {
+    "current_a": 10.0,
+    "steady_c": 1.2231019165177879e+19,
+    "time_to_limit_s": 30.0,
+    "r_ratio_at_limit": 1.4289999999999998,
+    "v_steady_at_limit": 11.432,
+    "vmax": 6.92820323027551,
+    "voltage_bound_at_limit": true,
+    "funded_hz_at_limit": 0.0,
+    "design_hz": 700.0,
+    "design_funded": false
+   },
+   {
+    "current_a": 20.0,
+    "steady_c": 8.740328616304112e+54,
+    "time_to_limit_s": 7.0,
+    "r_ratio_at_limit": 1.4289999999999998,
+    "v_steady_at_limit": 22.864,
+    "vmax": 6.92820323027551,
+    "voltage_bound_at_limit": true,
+    "funded_hz_at_limit": 0.0,
+    "design_hz": 700.0,
+    "design_funded": false
+   },
+   {
+    "current_a": 30.0,
+    "steady_c": 1.088423086185172e+76,
+    "time_to_limit_s": 3.5,
+    "r_ratio_at_limit": 1.4289999999999998,
+    "v_steady_at_limit": 34.296,
+    "vmax": 6.92820323027551,
+    "voltage_bound_at_limit": true,
+    "funded_hz_at_limit": 0.0,
+    "design_hz": 700.0,
+    "design_funded": false
+   }
+  ],
+  "motor": "servo-small"
+ }
+}

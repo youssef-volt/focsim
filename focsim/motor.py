@@ -7,6 +7,8 @@ believing any number this tool prints.
 
 Convention, used everywhere in this package:
 
+    rth_k_per_w  winding-to-ambient thermal resistance, K/W  (assumed, for `winding`)
+    cth_j_per_k  winding thermal capacity, J/K               (assumed, for `winding`)
     ke      back-EMF constant, V per mechanical rad/s   (V*s/rad)
     kt      torque constant, N*m per amp                (kt = ke for an ideal machine)
     iq      peak phase current, A
@@ -25,6 +27,8 @@ EXAMPLES = {
         "B_nms": 1.0e-6,
         "vdc_v": 16.8,
         "pole_pairs": 7,
+        "rth_k_per_w": 3.5,
+        "cth_j_per_k": 45.0,
     },
     "5065-hub": {
         "label": "5065 hub motor (small vehicle)",
@@ -35,6 +39,8 @@ EXAMPLES = {
         "B_nms": 2.0e-4,
         "vdc_v": 48.0,
         "pole_pairs": 7,
+        "rth_k_per_w": 1.5,
+        "cth_j_per_k": 120.0,
     },
     "servo-small": {
         "label": "small servo motor (high resistance)",
@@ -45,6 +51,8 @@ EXAMPLES = {
         "B_nms": 5.0e-6,
         "vdc_v": 12.0,
         "pole_pairs": 4,
+        "rth_k_per_w": 6.0,
+        "cth_j_per_k": 25.0,
     },
 }
 

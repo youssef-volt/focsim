@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import adapt, autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching
+from focsim import adapt, autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
 
 fails = []
 
@@ -1070,6 +1070,34 @@ _named = sorted(set(re.findall(r"--[a-z0-9][a-z0-9-]+", _limits)))
 _missing = [f for f in _named if f not in _cli_src]
 check("every flag the Limits name exists in the CLI", bool(_named) and not _missing,
       "missing: %s" % _missing)
+
+# 40. the winding thermal model: copper's coefficient, the fixed point, the time, and the README
+_servo = motor_mod.get("servo-small")
+_hub = motor_mod.get("5065-hub")
+check("the winding's resistance rises at copper's coefficient",
+      abs(winding.r_at(_servo, 130.0) / _servo["R"] - 1.43) < 0.005,
+      winding.r_at(_servo, 130.0) / _servo["R"])
+_fixed = winding.steady_state_c(_hub, 30.0)
+check("the steady state is a fixed point of the loss balance",
+      abs(_fixed - (25.0 + _hub["rth_k_per_w"] * winding.copper_loss_w(_hub, 30.0, _fixed))) < 1e-6,
+      _fixed)
+check("a current whose steady state is under the limit has no time to it",
+      winding.time_to_c(_hub, 30.0, 130.0) is None and _fixed < 130.0, _fixed)
+_t = winding.time_to_c(_servo, 5.0, 130.0)
+check("the time to the limit lands where the ODE crosses it",
+      _t is not None and 150.0 < _t < 200.0, _t)
+check("the servo cannot hold 5 A but the hub can hold 30 A",
+      winding.time_to_c(_servo, 5.0, 130.0) is not None
+      and winding.time_to_c(_hub, 30.0, 130.0) is None)
+_rows = winding.duty(_servo, (5.0,), 130.0)["rows"][0]
+check("at the limit the servo's design is no longer funded",
+      _rows["voltage_bound_at_limit"] is False and _rows["design_funded"] is False,
+      (_rows["v_steady_at_limit"], _rows["funded_hz_at_limit"]))
+for _name in ("servo-small", "2207-drone", "5065-hub"):
+    _rep = winding.duty(motor_mod.get(_name), (2.0, 5.0, 10.0, 20.0, 30.0), 130.0)
+    _rows_md = ["| %s %s" % (_name, r) for r in winding.to_markdown(_rep, _name).split("\n")[2:]]
+    check("the README quotes the winding table for %s" % _name,
+          all(r in _readme for r in _rows_md), [r for r in _rows_md if r not in _readme])
 
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",

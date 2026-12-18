@@ -235,6 +235,7 @@ temperature's resistance.
 
 ```bash
 python3 -m focsim adapt --hot --speed-rpm 2000
+python3 -m focsim winding --motor servo-small   # how long a current can be held before the limit
 ```
 
 ```
@@ -266,11 +267,60 @@ helps where there is room to help - at 80 C it is worth 100 us, 950 against 1050
 reading of this table is that a current loop's thermal problem at speed is a voltage problem, and the
 schedule is the smaller half of it.
 
-What the table cannot say is what the winding's temperature actually is. Nothing here measures or
-models heat: the temperatures are inputs, the coefficient is a handbook number for copper, and a real
-motor's magnets weaken as it heats, which pulls `ke` down and moves the answer the other way. The
-resistance is also assumed uniform - one hot winding, not a hot spot in the end turns - and the bus is
-assumed to hold its voltage while the current rises.
+What the table cannot say by itself is how a winding reaches 120 C, which is what a duty cycle asks:
+the temperatures are inputs, and the coefficient is a handbook number for copper. `winding` below turns
+a held current into a temperature and a time. What it still cannot say is what the temperature is while
+the drive runs: nothing here reads R or fits a temperature in the loop, the resistance is assumed
+uniform - one hot winding, not a hot spot in the end turns - a real motor's magnets weaken as it heats,
+which pulls `ke` down and moves the answer the other way, and the bus is assumed to hold its voltage
+while the current rises.
+
+### How long a current can be held before the winding is that hot
+
+`winding` is a lumped thermal model of the same winding: copper loss `i^2 R(T)` is the only heat
+source, one thermal resistance to ambient and one thermal capacity, and R rising at copper's own
+coefficient, `1 + 0.0039 (T - 20)`, which is 1.43 times cold at 130 C. The two thermal parameters are
+assumed per motor, not measured, and the limit is an insulation class, not a measurement: 130 C is
+class B.
+
+```bash
+python3 -m focsim winding --motor servo-small --currents 2 5 10 20 30
+```
+
+| motor | current (A) | time to 130 C | R ratio at 130 C | R*i at 130 C, of vmax | bandwidth that fits there (Hz) | 700 Hz design funded |
+| --- | ---: | --- | ---: | --- | ---: | --- |
+| servo-small | 2 | never, settles at 46 C | 1.43 | 2.29 of 6.93 | 1478 | yes |
+| servo-small | 5 | 172 s | 1.43 | 5.72 of 6.93 | 154 | no |
+| servo-small | 10 | 30 s | 1.43 | 11.43 of 6.93 | 0 | no |
+| servo-small | 20 | 7 s | 1.43 | 22.86 of 6.93 | 0 | no |
+| servo-small | 30 | 4 s | 1.43 | 34.30 of 6.93 | 0 | no |
+| 2207-drone | 2 | never, settles at 27 C | 1.43 | 0.34 of 9.70 | 16546 | yes |
+| 2207-drone | 5 | never, settles at 36 C | 1.43 | 0.86 of 9.70 | 6254 | yes |
+| 2207-drone | 10 | never, settles at 76 C | 1.43 | 1.71 of 9.70 | 2824 | yes |
+| 2207-drone | 20 | 108 s | 1.43 | 3.43 of 9.70 | 1109 | yes |
+| 2207-drone | 30 | 40 s | 1.43 | 5.14 of 9.70 | 537 | no |
+| 5065-hub | 2 | never, settles at 25 C | 1.43 | 0.14 of 27.71 | 18283 | yes |
+| 5065-hub | 5 | never, settles at 27 C | 1.43 | 0.36 of 27.71 | 7256 | yes |
+| 5065-hub | 10 | never, settles at 33 C | 1.43 | 0.71 of 27.71 | 3581 | yes |
+| 5065-hub | 20 | never, settles at 60 C | 1.43 | 1.43 of 27.71 | 1743 | yes |
+| 5065-hub | 30 | never, settles at 118 C | 1.43 | 2.14 of 27.71 | 1130 | yes |
+
+Three readings. The first is that the servo's 5 A reference is not a rating: 172 s to class B, and by
+then the 700 Hz design is not funded, 154 Hz is. Its voltage problem arrives before its thermal one -
+at 130 C the steady term alone is 5.72 of its 6.93 V, so there is no room left for the transient term
+the design rule also asks for. The second is that the 5065 hub is not thermally limited anywhere on
+this list: 30 A settles at 118 C, under the limit, and it is still funded at 20 A. The third is the
+drone motor's shape - 10 A forever at 76 C, 20 A for 108 s, 30 A for 40 s - which is what those
+motors are actually asked for.
+
+The check that matters is that heat and resistance are the same feedback: at 130 C the winding has
+1.43 times the cold resistance, so a held current needs 43% more volts and dissipates 43% more heat
+than it would cold. That is why the time to limit falls faster than `1/i^2` - 20 A to 30 A on the
+drone motor is 2.25 times the loss but 2.7 times shorter to the limit.
+
+None of this is in the loop. The drive still runs one gain set, the temperature is computed from a
+duty rather than measured, and nothing derates or protects the current on the way to 130 C: the
+current limit section below bounds the current, not the heat it makes.
 
 ### A current limit on the current, and what it cannot do
 
@@ -1330,7 +1380,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 187 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 196 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1410,7 +1460,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   prices the second: it runs the cold gains on a hot winding and the same rule redesigned at that
   temperature, and reports what the redesign buys. Neither is an adaptation in the running loop -
   the drive still runs one gain set - and nothing here measures or estimates the winding's own
-  temperature, which is what a schedule would need. The design asks for
+  temperature, which is what a schedule would need. `winding` computes the temperature a held current
+  produces and how long it takes to get there, from a lumped model with assumed thermal resistance and
+  capacity - no airflow, no iron loss, no hot spot inside the slot, no cooling curve after the current
+  stops - and it estimates the temperature of a duty, not of the running drive: nothing here fits a
+  temperature from R while the loop runs. The design asks for
   `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo
   motor that is 9.50 V against 6.93 V of vmax at its own 12 V bus, so the loop is voltage-bound
   before it starts and its 700 Hz is nominal. Run on a sagged bus the swing shows up as rise time
