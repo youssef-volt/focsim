@@ -90,6 +90,64 @@ def duty(motor, currents, limit_c, ambient_c=AMBIENT_C, bandwidth_hz=700.0, wm=0
             "wm": wm, "rows": rows}
 
 
+#: the winding temperature a hold is measured against
+LIMIT_C = 120.0
+
+
+def current_for_c(motor, limit_c=LIMIT_C, ambient_c=AMBIENT_C, hi=200.0):
+    """The current the winding can hold for ever at ``limit_c``, by bisection on the steady state."""
+    if steady_state_c(motor, hi, ambient_c) < limit_c:
+        return None
+    lo, hi_i = 0.0, hi
+    for _ in range(60):
+        mid = 0.5 * (lo + hi_i)
+        if steady_state_c(motor, mid, ambient_c) < limit_c:
+            lo = mid
+        else:
+            hi_i = mid
+    return 0.5 * (lo + hi_i)
+
+
+def field_weakening_hold(motor, iq_a=5.0, speeds_hz=(0.0, 50.0, 100.0, 150.0, 200.0, 300.0),
+                         limit_c=LIMIT_C, ambient_c=AMBIENT_C):
+    """How long a field-weakening operating point can be held, and what stops it first.
+
+    Field weakening trades d-axis current for speed, and the Limits said there is no thermal limit on
+    holding that current. This composes the two modules that do exist: the d-axis current the voltage
+    rail demands at each speed, and the winding's own rise to ``limit_c`` at the resulting total
+    current. The answer is which limit binds first - the rail, which stops the point existing at all,
+    or the winding, which stops it being held.
+    """
+    import math
+    from . import fieldweakening as fw
+    rows = []
+    for hz in speeds_hz:
+        point = fw.point(motor, iq_a, hz)
+        row = {"we_hz": hz, "id_a": point["id_a"], "iq_a": point["iq_a"],
+               "voltage_pct": point["voltage_pct"], "fits": point["fits"],
+               "total_a": math.hypot(point["id_a"], point["iq_a"]),
+               "hold_s": None, "bound_by": "the rail"}
+        if point["fits"]:
+            hold = time_to_c(motor, row["total_a"], limit_c, ambient_c)
+            row["hold_s"] = hold
+            row["bound_by"] = "the winding" if hold is not None else "nothing"
+        rows.append(row)
+    return {"motor": motor.get("name"), "iq_a": iq_a, "limit_c": limit_c, "rows": rows}
+
+
+def field_weakening_markdown(rep):
+    lines = ["| electrical speed | id | total current | voltage used | can it be held |"
+             " bound by |",
+             "| ---: | ---: | ---: | ---: | ---: | --- |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f Hz | %+.2f A | %.2f A | %.0f%% | %s | %s |" % (
+            r["we_hz"], r["id_a"], r["total_a"], r["voltage_pct"],
+            ("%.0f s" % r["hold_s"]) if r["hold_s"] is not None else
+            ("yes" if r["fits"] else "no"),
+            r["bound_by"]))
+    return "\n".join(lines)
+
+
 def to_markdown(rep, motor_name=None):
     lines = []
     for r in rep["rows"]:

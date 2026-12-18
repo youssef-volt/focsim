@@ -1146,6 +1146,19 @@ check("and the shortfall grows with the device, in the closed form's proportion"
 check("the README quotes the switch-resistance table",
       "| switch resistance | settled current |" in _readme)
 
+# 48. holding a field-weakening point: the rail stops it before the winding does
+_hold = winding.field_weakening_hold(motor_mod.get("servo-small"))
+check("the hold time falls as the d-axis current grows, and the rail ends it",
+      _hold["rows"][0]["hold_s"] > _hold["rows"][3]["hold_s"] > 0
+      and _hold["rows"][4]["fits"] is False
+      and _hold["rows"][4]["bound_by"] == "the rail",
+      [(r["we_hz"], r["hold_s"], r["fits"]) for r in _hold["rows"]])
+check("and the rating itself is short-term on this motor",
+      winding.current_for_c(motor_mod.get("servo-small")) < 4.5,
+      winding.current_for_c(motor_mod.get("servo-small")))
+check("the README quotes the field-weakening hold table",
+      "| electrical speed | id | total current |" in _readme)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

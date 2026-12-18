@@ -668,6 +668,41 @@ motor dict, it is not a second model.
 When nothing meets the target the command says so instead of returning the closest attempt, and
 when the step runs into the bus it prints the peak voltage against the limit.
 
+## How long a field-weakening point can be held, and what stops it first
+
+The Limits say field weakening is steady state: no thermal limit on holding `id` continuously. The two
+pieces that answer it are both in the package - the `id` the voltage rail demands at each speed, and the
+winding's own rise at the resulting current - so `winding.field_weakening_hold` composes them. On the
+small servo at its 5 A rating:
+
+```bash
+python3 -c "from focsim import motor, winding; print(winding.field_weakening_markdown(winding.field_weakening_hold(motor.get('servo-small'))))"
+```
+```
+| electrical speed | id | total current | voltage used | can it be held | bound by |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 0 Hz | +0.00 A | 5.00 A | 58% | 150 s | the winding |
+| 50 Hz | -0.11 A | 5.00 A | 72% | 150 s | the winding |
+| 100 Hz | -0.45 A | 5.02 A | 86% | 148 s | the winding |
+| 150 Hz | -0.96 A | 5.09 A | 99% | 142 s | the winding |
+| 200 Hz | -1.60 A | 5.25 A | 113% | no | the rail |
+| 300 Hz | -3.09 A | 5.88 A | 137% | no | the rail |
+```
+
+The `id` that field weakening needs is small until the rail is nearly gone - 0.45 A at 100 Hz, 0.96 at
+150 - so it adds almost nothing to the total current and the hold time barely moves, 150 s to 142 s
+across the whole usable range. Then at 200 Hz the rail is at 113% and the point does not exist at all.
+So on this motor a thermal limit on holding `id` never binds: the voltage stops the operating point
+existing long before the winding stops it being held. That is the answer the Limits entry was missing,
+and it is the opposite of what the entry implies.
+
+What does bind, at any speed, is the rating itself. At 5 A this winding settles at 255 C, so the current
+it can hold for ever at 120 C is 3.77 A, not 5 - the 150 s in the first row is the whole life of that
+operating point. The other two example motors have room by comparison: 30.2 A to reach 120 C for the
+5065 hub and 12.8 A for the 2207, both far above the 5 A they are asked for. So the thermal limit is a
+property of the servo's own assumed constants, and it says the small servo's stated rating is a
+short-term one.
+
 ## What the switches cost when the loop runs out of volts
 
 The Limits say the switches are ideal apart from the dead time and the diode drop. A real MOSFET is a
@@ -1488,7 +1523,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 207 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 210 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1504,10 +1539,13 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
 - **Field weakening is steady state.** It solves the dq voltage equations at each speed; there is
-  no controller behind the id it reports, no thermal limit on holding id continuously, and the
+  no controller behind the id it reports, and the
   saturation it does have is a knee you set, not a curve you measured: `--sat-sweep` shows what
   several knees are worth, and a knee at the peak current takes the 5065's gain from 52% to 22%,
-  where constant inductance gives 52%.
+  where constant inductance gives 52%. The thermal limit on holding id is measured in the
+  section above: on the small servo the rail stops a field-weakening point existing at 200 Hz before the
+  winding stops it being held, so a thermal limit on id never binds there - but the winding itself is
+  the real limit at any speed, 3.77 A for ever at 120 C against the 5 A it is rated for.
 - **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
 - **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
   transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
