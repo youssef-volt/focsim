@@ -19,7 +19,7 @@ from . import loops
 
 def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_end=0.006,
                   substeps=200, wm=0.0, vmax=None, diode_drop_v=0.0,
-                  diode_blocks_reverse=True, sample_phase=0.5, blanking_s=0.0,
+                  diode_blocks_reverse=True, sample_phase=0.5, blanking_s=0.0, rds_on_ohm=0.0,
                   sense_tau_s=0.0):
     """One switching period at a time, with the dead time in the transitions.
 
@@ -101,7 +101,9 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
                 # both off: the diode carries it, one drop past the rail it clamps to
                 v = (-vmax - diode_drop_v) if i > 0 else (vmax + diode_drop_v)
             elif tp < on_end:
-                v = vmax
+                # the conducting switch is a resistance, not a short: the voltage it delivers is the
+                # rail less the drop the current puts across it
+                v = vmax - i * rds_on_ohm
             else:
                 v = -vmax
             i_next = i + (v - motor["R"] * i - bemf) / motor["L"] * dt
@@ -131,7 +133,7 @@ def sim_switching(motor, bandwidth_hz, i_ref, fsw=20000.0, dead_time_s=0.0, t_en
             "blanking_s": blanking_s, "sample_blanked": sample_blanked, "sense_tau_s": sense_tau_s,
             "sample_t_s": sample_t,
             "dead_time_s": dead, "substeps": substeps, "vmax": vmax,
-            "diode_drop_v": diode_drop_v,
+            "diode_drop_v": diode_drop_v, "rds_on_ohm": rds_on_ohm,
             "current_mean_a": i_mean, "error_ma": 1000.0 * (i_mean - i_ref),
             "error_pct": 100.0 * (i_mean - i_ref) / i_ref if i_ref else 0.0,
             "ripple_pp_a": i_pp, "overshoot_pct": 100.0 * (peak - i_ref) / i_ref if i_ref else 0.0,
@@ -154,6 +156,41 @@ BLANKING_TIMES = (0.0, 1e-6, 2e-6, 5e-6)
 SENSE_TAUS = (0.0, 20e-6, 50e-6, 100e-6, 200e-6)
 #: loop bandwidths at which the filter is compared with the loop that ignores it
 FILTER_BANDWIDTHS = (700.0, 1500.0, 3000.0)
+
+
+def rds_case(motor, i_ref=5.0, vmax=4.0, values=(0.0, 0.02, 0.05), fsw=20000.0,
+             dead_time_s=1e-6, t_end=0.006):
+    """What the switches' own resistance costs once the loop runs out of volts.
+
+    With volts to spare a PI loop absorbs a conduction drop, the same way it absorbs the dead time.
+    At the rail it cannot: the leg is on for the whole period, so the current settles where the rail
+    puts it, ``vmax / (R + rds)``, and the shortfall against a loop with ideal switches is
+    ``vmax * rds / (R * (R + rds))``. This measures both and prints the closed form beside the run.
+    """
+    rows = []
+    base = None
+    for rds in values:
+        out = sim_switching(motor, 700.0, i_ref, fsw=fsw, dead_time_s=dead_time_s, t_end=t_end,
+                            vmax=vmax, rds_on_ohm=rds)
+        if base is None:
+            base = out["current_mean_a"]
+        predicted = vmax * rds / (motor["R"] * (motor["R"] + rds)) if rds else 0.0
+        rows.append({"rds_on_ohm": rds, "current_mean_a": out["current_mean_a"],
+                     "shortfall_ma": 1000.0 * (base - out["current_mean_a"]),
+                     "predicted_shortfall_ma": 1000.0 * predicted,
+                     "settled_at_rail_a": vmax / (motor["R"] + rds)})
+    return {"i_ref": i_ref, "vmax": vmax, "r_ohm": motor["R"], "rows": rows}
+
+
+def rds_markdown(rep):
+    lines = ["| switch resistance | settled current | shortfall against ideal switches |"
+             " closed form |",
+             "| ---: | ---: | ---: | ---: |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f mOhm | %.3f A | %.0f mA | %.0f mA |" % (
+            1000.0 * r["rds_on_ohm"], r["current_mean_a"], r["shortfall_ma"],
+            r["predicted_shortfall_ma"]))
+    return "\n".join(lines)
 
 
 def report(motor, bandwidth_hz=700.0, refs=REFERENCES, speeds=SPEEDS, fsw=20000.0,

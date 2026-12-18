@@ -668,6 +668,33 @@ motor dict, it is not a second model.
 When nothing meets the target the command says so instead of returning the closest attempt, and
 when the step runs into the bus it prints the peak voltage against the limit.
 
+## What the switches cost when the loop runs out of volts
+
+The Limits say the switches are ideal apart from the dead time and the diode drop. A real MOSFET is a
+resistance in the path, and with volts to spare a PI loop absorbs that the way it absorbs the dead
+time - the integrator winds up and the current arrives anyway. At the rail it cannot: the leg is on
+for the whole period, so the current settles at `vmax / (R + rds)` and the shortfall against ideal
+switches is `vmax * rds / (R (R + rds))`. `switching.rds_case` measures both, on the small servo with
+a 4 V rail against an 0.8 ohm winding, so the rail is the thing being pressed:
+
+```bash
+python3 -c "from focsim import motor, switching; print(switching.rds_markdown(switching.rds_case(motor.get('servo-small'))))"
+```
+```
+| switch resistance | settled current | shortfall against ideal switches | closed form |
+| ---: | ---: | ---: | ---: |
+| 0 mOhm | 4.850 A | 0 mA | 0 mA |
+| 20 mOhm | 4.733 A | 117 mA | 122 mA |
+| 50 mOhm | 4.569 A | 281 mA | 294 mA |
+```
+
+The closed form and the run agree to within 5% at both values, and the shape is the one that matters:
+at the rail the drop is not the switch's own `I R` - it is amplified by the winding. A 20 mOhm device
+costs 117 mA on a 5 A reference, which is 2.3% of the current and 2.4% of the torque, and it costs it
+only where the loop has no headroom left. That is the same story the dead time told: a converter
+non-ideality is invisible until the design is pressed, and then it is the last few percent that
+decide the current.
+
 ## The margin the loop actually has, which is not the analytic one
 
 `loops.margins` evaluates a continuous transfer function, so the phase margin it reports belongs to a
@@ -1461,7 +1488,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 204 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 207 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1502,9 +1529,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   diode's one-way conduction is modelled too, and worth no more than a milliamp at these currents.
   The blanking window around each edge is in the model too (`blanking_s`), and it is why the sample
   belongs in the middle: at 5 us of blanking an edge sample moves from 5.224 A to 5.165 A, while a
-  centre-aligned sample does not move at all, because the blanking never reaches it. What is still
-  absent is the converter's own non-idealities: the switches are ideal apart from the dead time and
-  the diode drop. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
+  centre-aligned sample does not move at all, because the blanking never reaches it. The switches' own resistance is in the model now
+  (`rds_on_ohm`), and the section above prices it: at the rail a 20 mOhm device costs 117 mA on a 5 A
+  reference, which is `vmax rds / (R (R + rds))` to within 5%, while with volts to spare it costs
+  nothing because the integrator absorbs it. Switching loss, gate drive, the diode's reverse recovery
+  and the switches' capacitance are still absent. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
   piece of the sensing chain that changes a design decision: at 700 Hz a 200 us filter does nothing
   (0.50 A of ripple against 0.48 A), and at 3 kHz the same filter takes the ripple to 3.00 A. A loop
   designed on the average-value plant cannot see that lag. That

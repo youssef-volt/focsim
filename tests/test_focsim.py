@@ -1135,6 +1135,17 @@ check("a design clocked below ten times its bandwidth has no margin, and the sim
 check("the README quotes the sampled margin tables",
       all(("| %.0f Hz (continuous" % bw) in _readme for bw in (100.0, 200.0, 700.0)))
 
+# 45. switch resistance: nothing while there are volts, the closed form at the rail
+_rds = switching.rds_case(motor_mod.get("servo-small"))
+check("switch resistance costs nothing until the rail is reached",
+      abs(_rds["rows"][1]["shortfall_ma"] - _rds["rows"][1]["predicted_shortfall_ma"]) < 20.0,
+      [(round(r["shortfall_ma"], 1), round(r["predicted_shortfall_ma"], 1)) for r in _rds["rows"]])
+check("and the shortfall grows with the device, in the closed form's proportion",
+      _rds["rows"][2]["shortfall_ma"] > 2.0 * _rds["rows"][1]["shortfall_ma"],
+      [round(r["shortfall_ma"], 1) for r in _rds["rows"]])
+check("the README quotes the switch-resistance table",
+      "| switch resistance | settled current |" in _readme)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
