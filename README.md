@@ -1330,7 +1330,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 185 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 187 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1406,7 +1406,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   term cancelled, and the vector-limit anti-windup froze the d integrator, which is the
   field-weakening actuator, so the loop settled with id short of what unloads the q axis.
 - **One operating point.** The gains are designed for one bandwidth at one bus voltage; nothing here
-  adapts them as the bus sags or the motor heats. `bus` prices the first half. The design asks for
+  adapts them as the bus sags or the motor heats. `bus` prices the first half, and `adapt --hot`
+  prices the second: it runs the cold gains on a hot winding and the same rule redesigned at that
+  temperature, and reports what the redesign buys. Neither is an adaptation in the running loop -
+  the drive still runs one gain set - and nothing here measures or estimates the winding's own
+  temperature, which is what a schedule would need. The design asks for
   `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo
   motor that is 9.50 V against 6.93 V of vmax at its own 12 V bus, so the loop is voltage-bound
   before it starts and its 700 Hz is nominal. Run on a sagged bus the swing shows up as rise time

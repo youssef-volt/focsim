@@ -1053,6 +1053,24 @@ check("the README's sim-hold block is the command's own output", _fw_out in _rea
 
 # drivelab both shipped a stale one), so the file counts its own check() calls and holds the README to
 # it. This check is one of them, so the total is the count so far plus this one.
+# The Limits sections in this series have twice gone stale - a section lands and the prose that says
+# the thing is missing stays - so the two claims most likely to rot are checked here.
+_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_text = open(os.path.join(_root, "README.md")).read()
+_limits_start = _text.index("## Limits")
+_limits_end = _text.find("\n## ", _limits_start + 3)
+_limits = _text[_limits_start:] if _limits_end < 0 else _text[_limits_start:_limits_end]
+
+check("the Limits no longer claim the hot-winding half is unpriced",
+      "`bus` prices the first half." not in " ".join(_limits.split())
+      and "adapt --hot" in _limits, _limits[:120])
+
+_cli_src = open(os.path.join(_root, "focsim", "__main__.py")).read()
+_named = sorted(set(re.findall(r"--[a-z0-9][a-z0-9-]+", _limits)))
+_missing = [f for f in _named if f not in _cli_src]
+check("every flag the Limits name exists in the CLI", bool(_named) and not _missing,
+      "missing: %s" % _missing)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
