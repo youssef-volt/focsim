@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import adapt, autotune, cascade, coupling, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
+from focsim import adapt, autotune, cascade, coupling, encoder, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
 
 fails = []
 
@@ -1098,6 +1098,28 @@ for _name in ("servo-small", "2207-drone", "5065-hub"):
     _rows_md = ["| %s %s" % (_name, r) for r in winding.to_markdown(_rep, _name).split("\n")[2:]]
     check("the README quotes the winding table for %s" % _name,
           all(r in _readme for r in _rows_md), [r for r in _rows_md if r not in _readme])
+
+# 41. the encoder's own resolution, against a Monte Carlo of the same estimator
+_enc = motor_mod.get("servo-small")
+check("the speed floor falls as the square root of the difference window",
+      abs(encoder.speed_noise_rad_s(4096, 0.001, 16) * 4.0
+          - encoder.speed_noise_rad_s(4096, 0.001, 1)) < 1e-12)
+check("and it halves when the counts per revolution double",
+      abs(encoder.speed_noise_rad_s(8192, 0.001) * 2.0
+          - encoder.speed_noise_rad_s(4096, 0.001)) < 1e-12)
+_mc = encoder.simulate_noise(4096, 0.001, 100.0)
+_an = encoder.speed_noise_rad_s(4096, 0.001)
+check("the formula agrees with a Monte Carlo of the same estimator to within 5 percent",
+      abs(_mc - _an) / _an < 0.05, (_an, _mc))
+_rows_e = encoder.table(_enc)
+check("a 100 Hz speed loop would turn the estimate's floor into more than the rated torque",
+      _rows_e[0]["ripple_ratio"] > 1.0 and _rows_e[-1]["ripple_ratio"] < 1.0,
+      [(r["counts_per_rev"], round(r["ripple_ratio"], 1)) for r in _rows_e])
+check("the README quotes the encoder table",
+      all(("| %d counts/rev | %.0f ms | %.2f rad/s |" % (r["counts_per_rev"],
+                                                        1000.0 * r["period_s"], r["sigma_w"]))
+          in _readme for r in _rows_e),
+      [(r["counts_per_rev"], r["period_s"]) for r in _rows_e])
 
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",

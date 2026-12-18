@@ -236,6 +236,7 @@ temperature's resistance.
 ```bash
 python3 -m focsim adapt --hot --speed-rpm 2000
 python3 -m focsim winding --motor servo-small   # how long a current can be held before the limit
+python3 -m focsim encoder --motor servo-small   # what the encoder's resolution costs the speed
 ```
 
 ```
@@ -597,6 +598,42 @@ tight one, which is where a small drive spends its time.
 existed is unchanged: switching the default is a separate change that has to regenerate the cascade,
 windup and speed-step files and re-read their numbers.
 
+
+## What the encoder's own resolution costs
+
+The sensing model is three knobs and all three are pure: the position is exact before noise, a filter
+and a delay are put on it. A real encoder reports position in counts, so a speed estimate is a
+difference of two rounded numbers, and its own floor is `2 pi / (counts * period * sqrt(6))`,
+independent of speed - which means it is the low-speed end that suffers.
+
+```bash
+python3 -m focsim encoder --motor servo-small
+```
+```
+| encoder | sample period | speed estimate floor | counts per sample at 10 / 1000 rad/s | torque ripple of a 100 Hz design |
+| --- | ---: | ---: | ---: | ---: |
+| 1024 counts/rev | 1 ms | 2.50 rad/s | 1.6 / 163 | 43.7 x rated |
+| 1024 counts/rev | 5 ms | 0.50 rad/s | 8.1 / 815 | 8.7 x rated |
+| 4096 counts/rev | 1 ms | 0.63 rad/s | 6.5 / 652 | 10.9 x rated |
+| 4096 counts/rev | 5 ms | 0.13 rad/s | 32.6 / 3259 | 2.2 x rated |
+| 16384 counts/rev | 1 ms | 0.16 rad/s | 26.1 / 2608 | 2.7 x rated |
+| 16384 counts/rev | 5 ms | 0.03 rad/s | 130.4 / 13038 | 0.5 x rated |
+```
+
+The last column is the one that decides anything. A speed PI's proportional gain is `J ws / kt`, so
+whatever noise is on the estimate arrives at the torque command multiplied by it: a 100 Hz design on
+this motor has `Kp` of 1.05 N m per rad/s against a rated torque of 0.060 N m, and a 4096-count
+encoder sampled every millisecond leaves 0.63 rad/s of estimate floor, which is 11 times the rated
+torque of ripple. That is not a tuning problem, it is the estimator: at 6.5 counts per sample the
+loop is reading a number whose resolution is comparable to the correction it is trying to make. The
+fixes are all outside this package - interpolate the encoder, average over more samples (which costs
+lag: 16 samples cut the floor by four and add 16 ms), or observe the speed from the current loop's
+own model.
+
+Even a 14-bit absolute encoder at 1 ms is 2.7 times rated, and only 16384 counts at a 5 ms period
+gets under it. Real servo drives do run 100 Hz speed loops with encoders of this size, and this is
+why they do not do it by differencing counts: the interpolation and the observer are load-bearing,
+and this package's sensing model has neither. That is the omission the Limits entry names, priced.
 
 ## Your own motor
 
@@ -1380,7 +1417,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 196 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 201 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1436,8 +1473,12 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   controller reads (`feedback_delay_samples`, in whole control periods) or on the speed the outer
   loop reads (`speed_delay_steps`). The current delay is in both the single current loop and the
   cascade (`cascade --current-delay-sweep` prices it where the speed loop has to live with it). All
-  three are pure: quantisation, a real observer's own dynamics
-  and an encoder's interpolation are absent, so the real loop is still a little worse than this one.
+  three are pure: the position is exact before the noise is added, and a real observer's own dynamics
+  and an encoder's interpolation are absent. The encoder section above prices what that is worth: a
+  speed estimate from a difference of quantised positions has a floor of `2 pi / (counts period
+  sqrt(6))`, and on this motor a 4096-count encoder at 1 ms leaves 11 times the rated torque of ripple
+  through a 100 Hz design's own gain, so the real loop is not "a little worse" - it needs
+  interpolation or an observer to exist at that bandwidth at all.
   The delay is a transport delay on the measurement, not a model of how a particular sensor produces
   it.
 - **The simulated inverter clamps each axis, not the vector.** `coupling.simulate` limits |vd| and

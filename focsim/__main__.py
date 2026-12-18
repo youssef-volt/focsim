@@ -11,7 +11,7 @@ import argparse
 import json
 import os
 
-from . import adapt, autotune, cascade, coupling, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
+from . import adapt, autotune, cascade, coupling, encoder, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -813,6 +813,18 @@ def build_parser():
     wd.add_argument("--results", default="results")
     wd.add_argument("--json", action="store_true")
     wd.set_defaults(func=cmd_winding)
+
+    en = sub.add_parser("encoder", help="what an encoder's resolution costs the speed estimate")
+    en.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
+    en.add_argument("--counts", type=int, nargs="+", default=list(encoder.COUNTS))
+    en.add_argument("--periods", type=float, nargs="+", default=list(encoder.PERIODS),
+                    help="speed-loop sample periods, s")
+    en.add_argument("--ripple", type=float, default=encoder.RIPPLE_FRACTION,
+                    help="torque ripple budget as a fraction of rated torque")
+    en.add_argument("--bandwidth", type=float, default=100.0,
+                    help="speed loop bandwidth the ripple is judged against, Hz")
+    en.add_argument("--json", action="store_true")
+    en.set_defaults(func=cmd_encoder)
     ad.add_argument("--t-end", type=float, default=0.006)
     ad.add_argument("--json", action="store_true")
     ad.set_defaults(func=cmd_adapt)
@@ -915,6 +927,32 @@ def cmd_winding(args):
           "and no hot spot inside the slot. The bandwidth column is the same design rule the rest of "
           "this package uses, evaluated on the winding at its limit.")
     return rep
+
+
+def cmd_encoder(args):
+    """What an encoder's own resolution costs the speed the outer loop reads."""
+    mo = motor_mod.get(args.motor)
+    rows = encoder.table(mo, counts=tuple(args.counts), periods=tuple(args.periods),
+                         ripple_fraction=args.ripple, design_hz=args.bandwidth)
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return rows
+    print("%s, speed loop designed at %.0f Hz, torque ripple budget %.0f%% of rated"
+          % (mo["label"], args.bandwidth, 100.0 * args.ripple))
+    print(encoder.to_markdown(rows))
+    print("")
+    worst, best = rows[0], rows[-1]
+    print("A speed estimate from a difference of two quantised positions has a floor of "
+          "2 pi / (counts * period * sqrt(6)), independent of speed, so it is the low-speed end "
+          "that suffers: at %.0f counts and %.0f ms the floor is %.2f rad/s, which is %.0f%% of a "
+          "10 rad/s command, and the %.0f Hz design's own Kp turns it into %.1f times the rated "
+          "torque of ripple. The best row here, %.0f counts at %.0f ms, still leaves %.1f times. "
+          "Nothing in this package models any of this: the position is exact before the sensing "
+          "noise is added, which is why this section exists."
+          % (worst["counts_per_rev"], 1000.0 * worst["period_s"], worst["sigma_w"],
+             100.0 * worst["sigma_w"] / 10.0, args.bandwidth, worst["ripple_ratio"],
+             best["counts_per_rev"], 1000.0 * best["period_s"], best["ripple_ratio"]))
+    return rows
 
 
 def main(argv=None):
