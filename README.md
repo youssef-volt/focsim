@@ -820,10 +820,26 @@ conduction side has a temperature. A drive that sat just under the crossing at 2
 under it when hot, which is the reassuring direction - and the same arithmetic says a device with
 twice the on-resistance would cross at twice the frequency.
 
-What this still is not: a solution. The junction temperature is an input, not something the package
-works out, so the loop from loss to temperature through a thermal resistance and back is open. On
-this motor the loss that would close it is 2.8 W, and a real bridge at 2.8 W in a small package is
-comfortably over 100 C - which is the reason the number above matters rather than a hypothetical one.
+The loop closes now, with one assumed number. `losses.bridge_thermal` solves `T = ambient + Rth P(T)`
+for the bridge's own thermal resistance, which is a parameter you supply the way you supply the
+motor's - there is no package model here to derive it from:
+
+```
+| bridge Rth | junction temperature | inverter loss | rise over 25 C |
+| ---: | ---: | ---: | ---: |
+| 1 K/W | 27.2 C | 2.246 W | +0.5% |
+| 2 K/W | 29.5 C | 2.258 W | +1.1% |
+| 5 K/W | 36.5 C | 2.295 W | +2.7% |
+| 10 K/W | 48.6 C | 2.360 W | +5.6% |
+```
+
+At 5 A rms the bridge settles at 27 C through a 1 K/W path and 49 C through a poor 10 K/W one, and
+the loss rises by half a percent and five and a half percent respectively. That corrects the sentence
+this section used to carry: it said a bridge at 2.8 W in a small package is comfortably over 100 C,
+and on this drive it is not. Reaching 100 C at 2.8 W takes about 27 K/W, which is a bridge with no
+heatsink at all. So 125 C in the table above is a bound you set, not a temperature this operating
+point reaches - and what the crossing does is move with the temperature you are willing to run at,
+not with one the drive finds for itself.
 
 One thing this does not do: the switching term still charges the current at its mean over a period
 rather than at the ripple peaks it actually commutates, and it carries no temperature of its own,
@@ -1659,7 +1675,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 231 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 233 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1718,8 +1734,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   conduction loss alive when the load does not. Temperature is in it now, as an input rather than a
   solution: `t_junction_c` moves the on-resistance up at 0.4%/K and the diode drop down at 2 mV/K, and
   at 125 C the bridge loses 24% more than at 25 C while the crossing moves from 77 kHz to 108 kHz.
-  What the junction temperature is, though, the package cannot say - there is no thermal resistance
-  from the bridge to anything, so the loop from loss to temperature is open. Gate drive, the diode's
+  The junction temperature is solved now, as the fixed point of loss against a bridge thermal
+  resistance you supply (`losses.bridge_thermal`, the section above): at 5 A rms the bridge settles at
+  27 C through 1 K/W and 49 C through 10 K/W, so the 125 C column is a bound rather than a
+  temperature this drive reaches. The resistance itself is assumed, like every other device
+  parameter here, and there is no package model to derive it from. Gate drive, the diode's
   reverse recovery and the switches' capacitance are still absent, the switching term carries no
   temperature of its own, and it charges a current at its mean over a period rather than at its
   ripple peaks. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one

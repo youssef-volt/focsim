@@ -265,6 +265,50 @@ def crossover_markdown(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+#: bridge thermal resistances the closed loop is priced at, K/W junction to ambient. Assumed: this
+#: package has no package thermal model, so the resistance is a number you supply, like the motor's.
+BRIDGE_RTHS = (1.0, 2.0, 5.0, 10.0)
+
+
+def bridge_thermal(motor, i_rms: float = 5.0, fsw_hz: float = 20000.0,
+                   dead_time_s: float = 0.5e-6, rths=BRIDGE_RTHS,
+                   ambient_c: float = 25.0, **kw) -> list[dict]:
+    """Where the bridge's own junction temperature settles, and what the loss becomes there.
+
+    The Limits said the junction temperature was an input rather than a solution: the loss depends on
+    it and nothing said what it was. It is a fixed point of ``T = ambient + Rth P(T)``, which
+    converges in a handful of passes because ``P`` rises only 0.4%/K through the on-resistance. What
+    the fixed point says is worth knowing before quoting a hot number: at 5 A rms on the 5065 the
+    bridge settles at 49 C even with a poor 10 K/W path, so the 125 C column is a bound you set, not
+    a temperature this drive reaches on its own.
+    """
+    rows = []
+    cold = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=ambient_c, **kw)
+    for rth in rths:
+        t = ambient_c
+        for _ in range(80):
+            p = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=t, **kw)["p_inverter_w"]
+            nxt = ambient_c + rth * p
+            if abs(nxt - t) < 1e-9:
+                t = nxt
+                break
+            t = nxt
+        p = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=t, **kw)["p_inverter_w"]
+        rows.append({"rth_k_per_w": rth, "junction_c": t, "inverter_w": p,
+                     "cold_w": cold["p_inverter_w"],
+                     "rise_pct": 100.0 * (p / cold["p_inverter_w"] - 1.0)})
+    return rows
+
+
+def bridge_thermal_markdown(rows: list[dict]) -> str:
+    out = ["| bridge Rth | junction temperature | inverter loss | rise over 25 C |",
+           "| ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.0f K/W | %.1f C | %.3f W | %+.1f%% |" % (
+            r["rth_k_per_w"], r["junction_c"], r["inverter_w"], r["rise_pct"]))
+    return "\n".join(out)
+
+
 def report(motor_name: str = "5065-hub", i_rms: float = 5.0,
            dead_time_s: float = 0.5e-6) -> dict:
     """The sweep for one example motor, plus the crossing and the loss balance.
@@ -278,6 +322,7 @@ def report(motor_name: str = "5065-hub", i_rms: float = 5.0,
     return {"motor": motor_name, "i_rms": i_rms, "dead_time_s": dead_time_s, "rows": rows,
             "current_sweep": crossover_sweep(m),
             "temperature": temperature_sweep(m, i_rms, dead_time_s=dead_time_s),
+            "bridge_thermal": bridge_thermal(m, i_rms, dead_time_s=dead_time_s),
             "crossover_hz": crossover_fsw(m, i_rms),
             "shipped_fsw_hz": 20000.0,
             "assumed": {"rds_on_ohm": RDS_ON_OHM, "e_sw_ref_j": E_SW_REF_J,

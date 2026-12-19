@@ -1185,6 +1185,14 @@ check("the drive's energy balance closes: in equals out plus every loss",
       abs(_d["p_in_w"] - (_d["p_out_w"] + _d["p_copper_w"] + _d["p_inverter_w"])) < 1e-9)
 _f = _losses.crossover_fsw(_mo, 5.0)
 _var_at_f = _losses.ripple_variance_a2(_mo, 5.0, _f)
+_bt = _losses.bridge_thermal(_mo, 5.0, 20000.0, 0.5e-6)
+check("the bridge's junction temperature is a fixed point of its own loss",
+      all(abs(r["junction_c"] - (25.0 + r["rth_k_per_w"] * r["inverter_w"])) < 1e-6 for r in _bt),
+      [(r["rth_k_per_w"], r["junction_c"]) for r in _bt])
+check("and it settles well below the 125 C bound, even through a poor path",
+      _bt[-1]["rth_k_per_w"] == 10.0 and _bt[-1]["junction_c"] < 60.0
+      and _bt[0]["junction_c"] < _bt[-1]["junction_c"], _bt[-1]["junction_c"])
+
 check("the crossing is where the two losses are equal, ripple included, and conduction wins below it",
       abs(_losses.conduction_loss(5.0, ripple_var_a2=_var_at_f)
           - _losses.switching_loss(_f, _mo["vdc_v"], 5.0 * math.sqrt(2))) < 1e-6)

@@ -707,6 +707,8 @@ def cmd_losses(args):
     print(losses.crossover_markdown(rep["current_sweep"]))
     print("")
     print(losses.temperature_markdown(rep["temperature"]))
+    print()
+    print(losses.bridge_thermal_markdown(rep["bridge_thermal"]))
     print("")
     at20 = next(r for r in rep["rows"] if abs(r["fsw_hz"] - 20000.0) < 1.0)
     print(textwrap.fill(
