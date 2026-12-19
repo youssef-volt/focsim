@@ -706,6 +706,8 @@ def cmd_losses(args):
     print("")
     print(losses.crossover_markdown(rep["current_sweep"]))
     print("")
+    print(losses.temperature_markdown(rep["temperature"]))
+    print("")
     at20 = next(r for r in rep["rows"] if abs(r["fsw_hz"] - 20000.0) < 1.0)
     print(textwrap.fill(
         "On the %s at %.1f A rms the bridge loses %.2f W at 20 kHz, %.0f%% of it conduction, and the "

@@ -1225,6 +1225,31 @@ check("the README states the crossing and the bridge loss it measured",
       "%.2f W" % next(r for r in _lrep["rows"] if r["fsw_hz"] == 20000.0)["p_inverter_w"] in _readme
       and "%.0f kHz at 5 A rms" % (_lrep["crossover_hz"] / 1000.0) in _readme)
 
+# the device at its own temperature: the on-resistance up, the diode drop down, the switching term
+# untouched, and the crossing moving with the resistance because it is a ratio of the two losses
+check("the on-resistance rises 0.4%/K from 25 C and the diode drop falls 2 mV/K",
+      abs(_losses.rds_at(0.020, 125.0) - 0.028) < 1e-12
+      and abs(_losses.vf_at(0.7, 125.0) - 0.5) < 1e-12
+      and abs(_losses.rds_at(0.020, 25.0) - 0.020) < 1e-15)
+_hot = _losses.drive(_mo, 5.0, 20000.0, 0.5e-6, t_junction_c=125.0)
+_cold = _losses.drive(_mo, 5.0, 20000.0, 0.5e-6, t_junction_c=25.0)
+check("a hot bridge loses more to conduction, less to the diode, and the same to switching",
+      _hot["p_conduction_w"] > _cold["p_conduction_w"]
+      and _hot["p_diode_w"] < _cold["p_diode_w"]
+      and abs(_hot["p_switching_w"] - _cold["p_switching_w"]) < 1e-12, (_hot, _cold))
+check("the bridge loss rises 24% from 25 C to 125 C at 5 A rms",
+      abs(_hot["p_inverter_w"] / _cold["p_inverter_w"] - 1.24) < 0.01,
+      (_hot["p_inverter_w"], _cold["p_inverter_w"]))
+check("the crossing scales with the on-resistance, which is what it is a ratio of",
+      abs(_losses.crossover_fsw(_mo, 5.0, t_junction_c=125.0)
+          / _losses.crossover_fsw(_mo, 5.0, t_junction_c=25.0) - 1.4) < 0.02,
+      (_losses.crossover_fsw(_mo, 5.0, t_junction_c=125.0),
+       _losses.crossover_fsw(_mo, 5.0, t_junction_c=25.0)))
+_tt = _losses.temperature_sweep(_mo)
+_bad_t = [line for line in _losses.temperature_markdown(_tt).splitlines()
+          if " ".join(line.split()) not in " ".join(readme.split())]
+check("the README quotes the temperature table it measured", not _bad_t, _bad_t)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

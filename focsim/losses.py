@@ -49,6 +49,24 @@ I_REF_A: float = 10.0
 #: points in the integral over one fundamental period that the ripple variance needs
 RIPPLE_STEPS: int = 512
 
+#: how the device moves with junction temperature, per kelvin from 25 C. Typical silicon values -
+#: a MOSFET's on-resistance rises about 0.4%/K and a silicon diode's forward drop falls about 2 mV/K
+#: - and they belong to the same assumed device as the on-resistance and the reference energy, not
+#: to a part number.
+RDS_TEMPCO_PER_K: float = 0.004
+VF_TEMPCO_V_PER_K: float = -0.002
+T_REF_C: float = 25.0
+
+
+def rds_at(rds_on_ohm: float, t_junction_c: float = T_REF_C) -> float:
+    """On-resistance at a junction temperature, Ohm."""
+    return rds_on_ohm * (1.0 + RDS_TEMPCO_PER_K * (t_junction_c - T_REF_C))
+
+
+def vf_at(vf_v: float, t_junction_c: float = T_REF_C) -> float:
+    """Diode forward drop at a junction temperature, V, floored where the linear fit stops meaning."""
+    return max(vf_v + VF_TEMPCO_V_PER_K * (t_junction_c - T_REF_C), 0.2)
+
 
 def conduction_loss(i_rms: float, rds_on_ohm: float = RDS_ON_OHM, phases: int = 3,
                     ripple_var_a2: float = 0.0) -> float:
@@ -115,7 +133,8 @@ def diode_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vf_v: float = 0.
 
 def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0,
           rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J,
-          vf_v: float = 0.7, modulation: float = 0.85, ripple: bool = True) -> dict:
+          vf_v: float = 0.7, modulation: float = 0.85, ripple: bool = True,
+          t_junction_c: float = T_REF_C) -> dict:
     """Every loss at one operating point, and the efficiency that comes out of them.
 
     ``i_rms`` is the phase current the motor draws, so the copper loss in the winding and the
@@ -138,14 +157,19 @@ def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0
     p_out = 3.0 * (motor["ke"] * wm / math.sqrt(2.0)) * i_rms
     p_cu = 3.0 * i_rms * i_rms * motor["R"]
     ripple_var = (ripple_variance_a2(motor, i_rms, fsw_hz, modulation) if ripple else 0.0)
-    p_cond = conduction_loss(i_rms, rds_on_ohm, ripple_var_a2=ripple_var)
-    p_cond_dc = conduction_loss(i_rms, rds_on_ohm)
+    # the device's own temperature: the bridge is at its junction temperature, so the resistance it
+    # conducts through and the drop the diode carries are the values at that temperature, not at 25 C
+    rds_hot = rds_at(rds_on_ohm, t_junction_c)
+    vf_hot = vf_at(vf_v, t_junction_c)
+    p_cond = conduction_loss(i_rms, rds_hot, ripple_var_a2=ripple_var)
+    p_cond_dc = conduction_loss(i_rms, rds_hot)
     p_sw = switching_loss(fsw_hz, vdc, i_peak, e_ref_j)
-    p_diode = diode_loss(i_rms, fsw_hz, dead_time_s, vf_v)
+    p_diode = diode_loss(i_rms, fsw_hz, dead_time_s, vf_hot)
     p_inv = p_cond + p_sw + p_diode
     p_in = p_out + p_cu + p_inv
     return {"i_rms": i_rms, "i_peak_a": i_peak, "fsw_hz": fsw_hz, "dead_time_s": dead_time_s,
-            "rds_on_ohm": rds_on_ohm, "modulation": modulation,
+            "rds_on_ohm": rds_hot, "rds_on_cold_ohm": rds_on_ohm, "vf_v": vf_hot,
+            "t_junction_c": t_junction_c, "modulation": modulation,
             "wm_rad_s": wm, "rpm": wm * 60.0 / (2.0 * math.pi),
             "p_out_w": p_out, "p_copper_w": p_cu, "p_conduction_w": p_cond,
             "p_conduction_mean_w": p_cond_dc, "ripple_var_a2": ripple_var,
@@ -162,7 +186,8 @@ RIPPLE_REF_HZ: float = 20000.0
 
 
 def crossover_fsw(motor, i_rms: float, rds_on_ohm: float = RDS_ON_OHM,
-                  e_ref_j: float = E_SW_REF_J, ripple: bool = True) -> float:
+                  e_ref_j: float = E_SW_REF_J, ripple: bool = True,
+                  t_junction_c: float = T_REF_C) -> float:
     """The switching frequency at which switching loss equals conduction loss, Hz.
 
     ``3 rds (i_rms^2 + var) = 6 fsw k vdc (2/pi) i_peak`` solved for ``fsw``: below it the bridge is
@@ -173,10 +198,11 @@ def crossover_fsw(motor, i_rms: float, rds_on_ohm: float = RDS_ON_OHM,
     """
     k = e_ref_j / (V_REF_V * I_REF_A)
     i_peak = i_rms * math.sqrt(2.0)
+    rds_hot = rds_at(rds_on_ohm, t_junction_c)
     var_ref = ripple_variance_a2(motor, i_rms, RIPPLE_REF_HZ) if ripple else 0.0
 
     def gap(f: float) -> float:
-        cond = conduction_loss(i_rms, rds_on_ohm,
+        cond = conduction_loss(i_rms, rds_hot,
                               ripple_var_a2=var_ref * (RIPPLE_REF_HZ / f) ** 2)
         return cond - 6.0 * f * k * motor["vdc_v"] * (2.0 / math.pi) * i_peak
 
@@ -251,7 +277,50 @@ def report(motor_name: str = "5065-hub", i_rms: float = 5.0,
     rows = fsw_sweep(m, i_rms, dead_time_s=dead_time_s)
     return {"motor": motor_name, "i_rms": i_rms, "dead_time_s": dead_time_s, "rows": rows,
             "current_sweep": crossover_sweep(m),
+            "temperature": temperature_sweep(m, i_rms, dead_time_s=dead_time_s),
             "crossover_hz": crossover_fsw(m, i_rms),
             "shipped_fsw_hz": 20000.0,
             "assumed": {"rds_on_ohm": RDS_ON_OHM, "e_sw_ref_j": E_SW_REF_J,
                         "v_ref_v": V_REF_V, "i_ref_a": I_REF_A, "vf_v": 0.7}}
+
+
+def temperature_sweep(motor, i_rms: float = 5.0, fsw_hz: float = 20000.0,
+                      temps_c=(25.0, 75.0, 125.0), dead_time_s: float = 0.5e-6,
+                      rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J,
+                      vf_v: float = 0.7) -> list[dict]:
+    """The same operating point at three junction temperatures, and what the crossing does.
+
+    The module had no temperature in it: the on-resistance and the diode drop were the 25 C values
+    whatever the bridge was doing. A device at 125 C has about 40% more on-resistance than the same
+    device at 25 C and a diode drop about 0.2 V lower, so the conduction and diode terms move and the
+    switching term does not - which is the whole point, because the crossing frequency is the ratio of
+    the two. The temperature is an input here, not a solution: a real design closes the loop from
+    loss to junction temperature through a thermal resistance and back, and this package has no
+    thermal resistance for the bridge.
+    """
+    rows = []
+    for t in temps_c:
+        d = drive(motor, i_rms, fsw_hz, dead_time_s, rds_on_ohm, e_ref_j, vf_v,
+                  t_junction_c=t)
+        rows.append({
+            "t_junction_c": t,
+            "rds_on_ohm": d["rds_on_ohm"], "vf_v": d["vf_v"],
+            "p_conduction_w": d["p_conduction_w"], "p_switching_w": d["p_switching_w"],
+            "p_diode_w": d["p_diode_w"], "p_inverter_w": d["p_inverter_w"],
+            "efficiency": d["efficiency"],
+            "crossover_hz": crossover_fsw(motor, i_rms, rds_on_ohm, e_ref_j, t_junction_c=t),
+            "conduction_share_pct": d["conduction_share_pct"],
+        })
+    return rows
+
+
+def temperature_markdown(rows) -> str:
+    lines = ["| Junction (C) | Rds(on) (mOhm) | Diode drop (V) | Conduction (W) | Switching (W)"
+             " | Diode (W) | Bridge (W) | Efficiency | Crossing (kHz) |",
+             "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        lines.append("| %.0f | %.1f | %.3f | %.2f | %.2f | %.3f | %.2f | %.2f%% | %.1f |" % (
+            r["t_junction_c"], 1000.0 * r["rds_on_ohm"], r["vf_v"], r["p_conduction_w"],
+            r["p_switching_w"], r["p_diode_w"], r["p_inverter_w"], 100.0 * r["efficiency"],
+            r["crossover_hz"] / 1000.0))
+    return "\n".join(lines)

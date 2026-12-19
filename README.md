@@ -789,13 +789,49 @@ loss at 5 A rms, +80% at 1 A, +321% at 0.5 A and +890% at 0.3 A, and it lifts th
 from 15 kHz to 24 kHz. So the crossing stays above 20 kHz at every current in the table, and a 20 kHz
 drive is resistance-dominated at idle as well as at rated current.
 
-Two things this does not do. The switching term still charges the current at its mean over a period
-rather than at the ripple peaks it actually commutates, which is the remaining half of the same
-correction and would need the transition energy as a function of current rather than a single
-reference. And it has no temperature in it: `rds_on` and the switching energy both rise with junction
-temperature, and neither is modelled, so these are room-temperature numbers. The reference energy is
-an assumed device; `--rds-on`-style knobs are not exposed on the CLI because the point of the table is
-the crossing, which moves by the square root of the device parameters rather than with them.
+### The device at its own temperature
+
+Every number above is a room-temperature number, and a bridge that is losing 2.2 W is not at room
+temperature. The device's own dissipation is what heats it, so the on-resistance the loss is computed
+from should be the resistance at the junction temperature the loss produces. `drive`, `crossover_fsw`
+and the sweep now take `t_junction_c`, and the device moves with it the way a silicon MOSFET and a
+silicon diode do: the on-resistance rises about 0.4%/K and the diode drop falls about 2 mV/K. Both
+coefficients belong to the same assumed device as the 20 mOhm and the 60 uJ - they are typical
+silicon numbers, not a part number, and the package says so where they are defined.
+
+```bash
+python3 -m focsim losses --motor 5065-hub --current 5
+```
+```
+| Junction (C) | Rds(on) (mOhm) | Diode drop (V) | Conduction (W) | Switching (W) | Diode (W) | Bridge (W) | Efficiency | Crossing (kHz) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 20.0 | 0.700 | 1.55 | 0.39 | 0.297 | 2.23 | 97.66% | 77.3 |
+| 75 | 24.0 | 0.600 | 1.86 | 0.39 | 0.255 | 2.50 | 97.56% | 92.7 |
+| 125 | 28.0 | 0.500 | 2.17 | 0.39 | 0.212 | 2.77 | 97.46% | 108.1 |
+```
+
+The bridge loses 24% more at 125 C than at 25 C for the same current, and the whole drive's
+efficiency falls 0.2 of a point - small against the copper, which is where the rest of the heat is.
+The split moves as well: conduction goes from 69% of the bridge loss to 78%, the diode drop takes
+back a third of its own loss, and the crossing where switching overtakes conduction moves from 77 kHz
+to 108 kHz. That last number is the one a switching-frequency choice is made against, and it moves
+exactly as the on-resistance does, because the crossing is a ratio of the two losses and only the
+conduction side has a temperature. A drive that sat just under the crossing at 25 C sits further
+under it when hot, which is the reassuring direction - and the same arithmetic says a device with
+twice the on-resistance would cross at twice the frequency.
+
+What this still is not: a solution. The junction temperature is an input, not something the package
+works out, so the loop from loss to temperature through a thermal resistance and back is open. On
+this motor the loss that would close it is 2.8 W, and a real bridge at 2.8 W in a small package is
+comfortably over 100 C - which is the reason the number above matters rather than a hypothetical one.
+
+One thing this does not do: the switching term still charges the current at its mean over a period
+rather than at the ripple peaks it actually commutates, and it carries no temperature of its own,
+though a real device's transition energy does rise with temperature. Both need the transition energy
+as a function of current and temperature rather than a single reference, which is a measured device
+curve this package does not have. The reference energy is an assumed device; `--rds-on`-style knobs
+are not exposed on the CLI because the point of the table is the crossing, which moves with the
+device parameters rather than staying put.
 
 ## An observer instead of a difference, and the bandwidth it can be run at
 
@@ -1623,7 +1659,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 226 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 231 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1679,9 +1715,14 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   (`focsim/losses.py`, the section above): 2.23 W of bridge loss at 20 kHz on the 5065 at 5 A rms, 69%
   of it conduction, and the crossing where switching takes over is 77 kHz at that current and 24 kHz
   at 1 A - the light-load crossing the mean-current model put at 15 kHz, because the ripple keeps the
-  conduction loss alive when the load does not. What that model does not have is temperature - both losses rise with junction temperature
-  and neither does here - nor gate drive, the diode's reverse recovery or the switches' capacitance,
-  and it charges a current at its mean over a period rather than at its ripple peaks. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
+  conduction loss alive when the load does not. Temperature is in it now, as an input rather than a
+  solution: `t_junction_c` moves the on-resistance up at 0.4%/K and the diode drop down at 2 mV/K, and
+  at 125 C the bridge loses 24% more than at 25 C while the crossing moves from 77 kHz to 108 kHz.
+  What the junction temperature is, though, the package cannot say - there is no thermal resistance
+  from the bridge to anything, so the loop from loss to temperature is open. Gate drive, the diode's
+  reverse recovery and the switches' capacitance are still absent, the switching term carries no
+  temperature of its own, and it charges a current at its mean over a period rather than at its
+  ripple peaks. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
   piece of the sensing chain that changes a design decision: at 700 Hz a 200 us filter does nothing
   (0.50 A of ripple against 0.48 A), and at 3 kHz the same filter takes the ripple to 3.00 A. A loop
   designed on the average-value plant cannot see that lag. That
