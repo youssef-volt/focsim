@@ -10,8 +10,9 @@ import math
 import argparse
 import json
 import os
+import textwrap
 
-from . import adapt, autotune, cascade, coupling, encoder, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
+from . import losses, adapt, autotune, cascade, coupling, encoder, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -691,6 +692,35 @@ def cmd_switching(args):
     return rep
 
 
+def cmd_losses(args):
+    """What the bridge costs: conduction against switching, and the frequency where they cross."""
+    rep = losses.report(args.motor, args.current)
+    rep["dead_time_s"] = args.dead_time
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        with open(os.path.join(args.out, "losses.json"), "w") as fh:
+            json.dump(rep, fh, indent=1)
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print(losses.to_markdown(rep["rows"]))
+    print("")
+    print(losses.crossover_markdown(rep["current_sweep"]))
+    print("")
+    at20 = next(r for r in rep["rows"] if abs(r["fsw_hz"] - 20000.0) < 1.0)
+    print(textwrap.fill(
+        "On the %s at %.1f A rms the bridge loses %.2f W at 20 kHz, %.0f%% of it conduction, and the "
+        "crossing where switching takes over is %.0f kHz. Conduction goes as the current squared and "
+        "switching as the current, so the crossing moves with load: at 1 A the same bridge is already "
+        "switching-dominated at 20 kHz. The whole drive is %.1f%% efficient there, against %.1f%% for "
+        "the motor's own copper."
+        % (args.motor, args.current, at20["p_inverter_w"],
+           100.0 * at20["p_conduction_w"] / at20["p_inverter_w"], rep["crossover_hz"] / 1000.0,
+           100.0 * at20["efficiency"], 100.0 * at20["p_out_w"] / (at20["p_out_w"] + at20["p_copper_w"])),
+        width=92))
+    return rep
+
+
 def cmd_bus(args):
     """Whether the bus has the volts the design assumed, per motor and then measured."""
     rows = []
@@ -873,6 +903,14 @@ def build_parser():
     sw.add_argument("--t-end", type=float, default=0.006)
     sw.add_argument("--json", action="store_true")
     sw.set_defaults(func=cmd_switching)
+
+    lo = sub.add_parser("losses", help="conduction against switching, and where they cross")
+    lo.add_argument("--motor", default="5065-hub")
+    lo.add_argument("--current", type=float, default=5.0)
+    lo.add_argument("--dead-time", type=float, default=0.5e-6)
+    lo.add_argument("--out", default="results")
+    lo.add_argument("--json", action="store_true")
+    lo.set_defaults(func=cmd_losses)
 
     bu = sub.add_parser("bus", help="whether the bus has the volts the loop design assumed")
     bu.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))

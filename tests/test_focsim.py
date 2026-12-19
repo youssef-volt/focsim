@@ -1170,6 +1170,35 @@ check("and its noise rises with the bandwidth, which is the trade it offers",
       [round(r["noise_rad_s"], 3) for r in _obs["rows"]])
 check("the README quotes the observer table", "| observer bandwidth | speed noise |" in _readme)
 
+# 52. what the bridge loses, and where switching overtakes conduction
+from focsim import losses as _losses
+_mo = motor_mod.get("5065-hub")
+check("conduction is exactly three rds i^2, one device per phase",
+      abs(_losses.conduction_loss(5.0, 0.020) - 3 * 0.020 * 25.0) < 1e-12)
+check("switching loss is linear in frequency, in volts and in current",
+      abs(_losses.switching_loss(20000.0, 48.0, 7.0) - 2 * _losses.switching_loss(10000.0, 48.0, 7.0)) < 1e-12
+      and abs(_losses.switching_loss(20000.0, 96.0, 7.0) - 2 * _losses.switching_loss(20000.0, 48.0, 7.0)) < 1e-12)
+check("no current means no loss of either kind",
+      _losses.conduction_loss(0.0) == 0.0 and _losses.switching_loss(20000.0, 48.0, 0.0) == 0.0)
+_d = _losses.drive(_mo, 5.0, 20000.0, 0.5e-6)
+check("the drive's energy balance closes: in equals out plus every loss",
+      abs(_d["p_in_w"] - (_d["p_out_w"] + _d["p_copper_w"] + _d["p_inverter_w"])) < 1e-9)
+_f = _losses.crossover_fsw(_mo, 5.0)
+check("the crossing is where the two losses are equal, and conduction wins below it",
+      abs(_losses.conduction_loss(5.0) - _losses.switching_loss(_f, _mo["vdc_v"], 5.0 * math.sqrt(2))) < 1e-6)
+_cross = _losses.crossover_sweep(_mo)
+check("the crossing rises with current, so light load is switching-dominated",
+      all(a["crossover_hz"] < b["crossover_hz"] for a, b in zip(_cross, _cross[1:]))
+      and _cross[0]["switching_dominates"] and not _cross[-1]["switching_dominates"],
+      [(r["i_rms"], round(r["crossover_hz"])) for r in _cross])
+_lrep = _losses.report("5065-hub", 5.0)
+check("the README quotes the loss tables it measured",
+      _losses.to_markdown(_lrep["rows"]) in _readme
+      and _losses.crossover_markdown(_lrep["current_sweep"]) in _readme)
+check("the README states the crossing and the bridge loss it measured",
+      "%.2f W" % next(r for r in _lrep["rows"] if r["fsw_hz"] == 20000.0)["p_inverter_w"] in _readme
+      and "%.0f kHz at 5 A rms" % (_lrep["crossover_hz"] / 1000.0) in _readme)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

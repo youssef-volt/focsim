@@ -730,6 +730,64 @@ only where the loop has no headroom left. That is the same story the dead time t
 non-ideality is invisible until the design is pressed, and then it is the last few percent that
 decide the current.
 
+## What the bridge itself loses, and the frequency where switching overtakes conduction
+
+The Limits have said since the first version that switching loss, gate drive, reverse recovery and the
+switches' capacitance are absent. Everything else in this package prices the motor and the loop; none
+of it said what fraction of the power the inverter eats, or which of its two losses dominates at the
+switching frequency a design picks. `focsim/losses.py` is that arithmetic, both losses closed form.
+
+Conduction is exact for an ideal modulation: one device carries a phase current at any instant, so
+three phases lose `3 rds i_rms^2`. Switching is a model, and it is stated as one - each of the six
+devices makes one transition per period, the energy of a transition scales with the volts it
+commutates and the amps it carries, `E = E_ref (vdc/v_ref)(|i|/i_ref)`, and a sinusoidal current
+spends its time at `(2/pi) i_peak`, so the bridge loses `6 fsw k vdc (2/pi) i_peak` with
+`k = E_ref/(v_ref i_ref)`. The device is assumed: 20 mOhm on-resistance and 60 uJ of turn-on plus
+turn-off at 400 V and 10 A. The dead interval's diode drop is counted separately, since it is the one
+loss that belongs to the dead time rather than to the switching.
+
+```bash
+python3 -m focsim losses --motor 5065-hub --current 5        # writes results/losses.json
+```
+```
+| Switching (kHz) | Conduction (W) | Switching (W) | Diode (W) | Bridge (W) | Copper (W) | Efficiency |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 1.50 | 0.10 | 0.074 | 1.67 | 3.75 | 97.9% |
+| 10 | 1.50 | 0.19 | 0.148 | 1.84 | 3.75 | 97.8% |
+| 20 | 1.50 | 0.39 | 0.297 | 2.19 | 3.75 | 97.7% |
+| 40 | 1.50 | 0.78 | 0.594 | 2.87 | 3.75 | 97.4% |
+| 80 | 1.50 | 1.56 | 1.188 | 4.24 | 3.75 | 96.9% |
+```
+
+So at 20 kHz on the 5065 at 5 A rms the bridge loses 2.19 W, 69% of it conduction, and
+the drive is 97.7% efficient at that point. The number a switching-frequency
+choice is actually trading against is the crossing, and it moves with load:
+
+```
+| Current (A rms) | Conduction at 20 kHz (W) | Switching at 20 kHz (W) | Crossover (kHz) | Which dominates at 20 kHz |
+| ---: | ---: | ---: | ---: | :--- |
+| 0.5 | 0.015 | 0.039 | 8 | switching |
+| 1.0 | 0.060 | 0.078 | 15 | switching |
+| 2.0 | 0.240 | 0.156 | 31 | conduction |
+| 5.0 | 1.500 | 0.389 | 77 | conduction |
+| 10.0 | 6.000 | 0.778 | 154 | conduction |
+```
+
+Conduction goes as the current squared and switching as the current, so a bridge that is
+conduction-dominated at full load is switching-dominated at light load: on this device the crossing is
+77 kHz at 5 A rms and 15 kHz at 1 A, which means a 20 kHz drive pays for transitions at any current
+below about 2 A and for resistance above it. That is why a light-load efficiency curve has the shape
+it does, and why the switching frequency that suits a machine at its rated point is not the one that
+suits it idling.
+
+Three things this does not do. It uses the average current over a period, not the ripple inside it, so
+a small current sitting inside its own ripple is charged as its mean and not as its peaks - the
+switching-level model prices that case. It has no temperature in it: `rds_on` and the switching energy
+both rise with junction temperature, and neither is modelled, so these are room-temperature numbers.
+And the reference energy is an assumed device; `--rds-on`-style knobs are not exposed on the CLI
+because the point of the table is the crossing, which moves by the square root of the device
+parameters rather than with them.
+
 ## An observer instead of a difference, and the bandwidth it can be run at
 
 The encoder section measures what the differenced estimate costs, and the Limits say a real observer's
@@ -1120,6 +1178,7 @@ amplifier's blanking window keeps it from being measured, the diode stopping the
 instead of letting it reverse, and a sense filter inside the loop:
 
 ```bash
+python3 -m focsim losses              # what the bridge costs, and where switching overtakes conduction
 python3 -m focsim switching --motor servo-small
 ```
 
@@ -1555,7 +1614,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 213 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 221 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1602,8 +1661,12 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   centre-aligned sample does not move at all, because the blanking never reaches it. The switches' own resistance is in the model now
   (`rds_on_ohm`), and the section above prices it: at the rail a 20 mOhm device costs 117 mA on a 5 A
   reference, which is `vmax rds / (R (R + rds))` to within 5%, while with volts to spare it costs
-  nothing because the integrator absorbs it. Switching loss, gate drive, the diode's reverse recovery
-  and the switches' capacitance are still absent. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
+  nothing because the integrator absorbs it. Conduction and switching loss are in the model now
+  (`focsim/losses.py`, the section above): 2.19 W of bridge loss at 20 kHz on the 5065 at 5 A rms, 69%
+  of it conduction, and the crossing where switching takes over is 77 kHz at that current and 15 kHz
+  at 1 A. What that model does not have is temperature - both losses rise with junction temperature
+  and neither does here - nor gate drive, the diode's reverse recovery or the switches' capacitance,
+  and it charges a current at its mean over a period rather than at its ripple peaks. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
   piece of the sensing chain that changes a design decision: at 700 Hz a 200 us filter does nothing
   (0.50 A of ripple against 0.48 A), and at 3 kHz the same filter takes the ripple to 3.00 A. A loop
   designed on the average-value plant cannot see that lag. That
