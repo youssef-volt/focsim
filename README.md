@@ -738,7 +738,8 @@ of it said what fraction of the power the inverter eats, or which of its two los
 switching frequency a design picks. `focsim/losses.py` is that arithmetic, both losses closed form.
 
 Conduction is exact for an ideal modulation: one device carries a phase current at any instant, so
-three phases lose `3 rds i_rms^2`. Switching is a model, and it is stated as one - each of the six
+three phases lose `3 rds i_rms^2` - with the ripple in, `3 rds (i_rms^2 + var)`, which is the
+correction the next paragraph is about. Switching is a model, and it is stated as one - each of the six
 devices makes one transition per period, the energy of a transition scales with the volts it
 commutates and the amps it carries, `E = E_ref (vdc/v_ref)(|i|/i_ref)`, and a sinusoidal current
 spends its time at `(2/pi) i_peak`, so the bridge loses `6 fsw k vdc (2/pi) i_peak` with
@@ -752,41 +753,49 @@ python3 -m focsim losses --motor 5065-hub --current 5        # writes results/lo
 ```
 | Switching (kHz) | Conduction (W) | Switching (W) | Diode (W) | Bridge (W) | Copper (W) | Efficiency |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 1.50 | 0.10 | 0.074 | 1.67 | 3.75 | 97.9% |
-| 10 | 1.50 | 0.19 | 0.148 | 1.84 | 3.75 | 97.8% |
-| 20 | 1.50 | 0.39 | 0.297 | 2.19 | 3.75 | 97.7% |
-| 40 | 1.50 | 0.78 | 0.594 | 2.87 | 3.75 | 97.4% |
-| 80 | 1.50 | 1.56 | 1.188 | 4.24 | 3.75 | 96.9% |
+| 5 | 2.27 | 0.10 | 0.074 | 2.44 | 3.75 | 97.6% |
+| 10 | 1.69 | 0.19 | 0.148 | 2.04 | 3.75 | 97.7% |
+| 20 | 1.55 | 0.39 | 0.297 | 2.23 | 3.75 | 97.7% |
+| 40 | 1.51 | 0.78 | 0.594 | 2.88 | 3.75 | 97.4% |
+| 80 | 1.50 | 1.56 | 1.188 | 4.25 | 3.75 | 96.9% |
 ```
 
-So at 20 kHz on the 5065 at 5 A rms the bridge loses 2.19 W, 69% of it conduction, and
-the drive is 97.7% efficient at that point. The number a switching-frequency
+So at 20 kHz on the 5065 at 5 A rms the bridge loses 2.23 W, 69% of it conduction, and
+the drive is 97.7% efficient at that point. The conduction column is not flat any more, and that is
+the ripple: it falls as the switching frequency rises, so the loss that resistance pays has a floor
+the mean-current model does not have. The number a switching-frequency
 choice is actually trading against is the crossing, and it moves with load:
 
 ```
 | Current (A rms) | Conduction at 20 kHz (W) | Switching at 20 kHz (W) | Crossover (kHz) | Which dominates at 20 kHz |
 | ---: | ---: | ---: | ---: | :--- |
-| 0.5 | 0.015 | 0.039 | 8 | switching |
-| 1.0 | 0.060 | 0.078 | 15 | switching |
-| 2.0 | 0.240 | 0.156 | 31 | conduction |
-| 5.0 | 1.500 | 0.389 | 77 | conduction |
-| 10.0 | 6.000 | 0.778 | 154 | conduction |
+| 0.5 | 0.063 | 0.039 | 24 | conduction |
+| 1.0 | 0.108 | 0.078 | 24 | conduction |
+| 2.0 | 0.288 | 0.156 | 33 | conduction |
+| 5.0 | 1.548 | 0.389 | 77 | conduction |
+| 10.0 | 6.048 | 0.778 | 154 | conduction |
 ```
 
-Conduction goes as the current squared and switching as the current, so a bridge that is
-conduction-dominated at full load is switching-dominated at light load: on this device the crossing is
-77 kHz at 5 A rms and 15 kHz at 1 A, which means a 20 kHz drive pays for transitions at any current
-below about 2 A and for resistance above it. That is why a light-load efficiency curve has the shape
-it does, and why the switching frequency that suits a machine at its rated point is not the one that
-suits it idling.
+Conduction goes as the current squared and switching as the current, so the shape this table used to
+have was a bridge that is conduction-dominated at full load and switching-dominated at light load -
+the crossing at 77 kHz at 5 A rms and 15 kHz at 1 A, and a 20 kHz drive paying for transitions below
+about 2 A. With the ripple in, that light-load region does not exist on this motor: the current inside
+a period is a triangle of `vdc d(1-d)/(L fsw)`, which at 48 V and 120 uH and 20 kHz is 5 A peak to
+peak, and the loss goes as the square of the total rms, so the bridge pays `3 rds (i_rms^2 + var)`
+whatever the load is doing. The cycle-averaged variance is 0.802 A^2 here - 2.083 A^2 at zero
+back-EMF, where the duty is 0.5 everywhere, and less than that because this operating point spends
+most of the fundamental away from 0.5. Against a mean-current model that is +3.2% of the conduction
+loss at 5 A rms, +80% at 1 A, +321% at 0.5 A and +890% at 0.3 A, and it lifts the light-load crossing
+from 15 kHz to 24 kHz. So the crossing stays above 20 kHz at every current in the table, and a 20 kHz
+drive is resistance-dominated at idle as well as at rated current.
 
-Three things this does not do. It uses the average current over a period, not the ripple inside it, so
-a small current sitting inside its own ripple is charged as its mean and not as its peaks - the
-switching-level model prices that case. It has no temperature in it: `rds_on` and the switching energy
-both rise with junction temperature, and neither is modelled, so these are room-temperature numbers.
-And the reference energy is an assumed device; `--rds-on`-style knobs are not exposed on the CLI
-because the point of the table is the crossing, which moves by the square root of the device
-parameters rather than with them.
+Two things this does not do. The switching term still charges the current at its mean over a period
+rather than at the ripple peaks it actually commutates, which is the remaining half of the same
+correction and would need the transition energy as a function of current rather than a single
+reference. And it has no temperature in it: `rds_on` and the switching energy both rise with junction
+temperature, and neither is modelled, so these are room-temperature numbers. The reference energy is
+an assumed device; `--rds-on`-style knobs are not exposed on the CLI because the point of the table is
+the crossing, which moves by the square root of the device parameters rather than with them.
 
 ## An observer instead of a difference, and the bandwidth it can be run at
 
@@ -1614,7 +1623,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 221 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 226 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1662,9 +1671,10 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   (`rds_on_ohm`), and the section above prices it: at the rail a 20 mOhm device costs 117 mA on a 5 A
   reference, which is `vmax rds / (R (R + rds))` to within 5%, while with volts to spare it costs
   nothing because the integrator absorbs it. Conduction and switching loss are in the model now
-  (`focsim/losses.py`, the section above): 2.19 W of bridge loss at 20 kHz on the 5065 at 5 A rms, 69%
-  of it conduction, and the crossing where switching takes over is 77 kHz at that current and 15 kHz
-  at 1 A. What that model does not have is temperature - both losses rise with junction temperature
+  (`focsim/losses.py`, the section above): 2.23 W of bridge loss at 20 kHz on the 5065 at 5 A rms, 69%
+  of it conduction, and the crossing where switching takes over is 77 kHz at that current and 24 kHz
+  at 1 A - the light-load crossing the mean-current model put at 15 kHz, because the ripple keeps the
+  conduction loss alive when the load does not. What that model does not have is temperature - both losses rise with junction temperature
   and neither does here - nor gate drive, the diode's reverse recovery or the switches' capacitance,
   and it charges a current at its mean over a period rather than at its ripple peaks. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
   piece of the sensing chain that changes a design decision: at 700 Hz a 200 us filter does nothing

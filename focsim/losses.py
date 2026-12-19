@@ -18,9 +18,18 @@ Two losses, both closed form, both with the model stated:
   ``(2/pi) * i_peak`` on average, so the bridge loses
   ``6 * fsw * k * vdc * (2/pi) * i_peak`` with ``k = E_ref / (v_ref * i_ref)`` in seconds.
 
-Neither has a temperature in it, both use the current the motor draws rather than the ripple inside a
-period, and the reference energy is an assumed device rather than a measured one. Those are the
-limits, stated where they belong.
+The conduction term now includes the switching ripple, which it did not. The current inside a period
+is a triangle about the fundamental, and the loss goes as the square of the *total* rms, so a phase
+loses ``rds * (i_rms^2 + var(delta))`` where ``var`` is the cycle-averaged variance of the ripple.
+At a fixed duty that variance is ``delta^2 / 12`` with ``delta = vdc d (1 - d) / (L fsw)``; the duty
+moves over the fundamental, so it is integrated over the cycle. On the 5065 at 48 V and 20 kHz the
+ripple is 5 A peak to peak against a 7.07 A peak fundamental, so this is not a correction to ignore -
+and because the ripple is set by the bus and the inductance rather than by the load, it matters more
+the lighter the drive is run.
+
+Neither has a temperature in it, the switching term still uses the current the motor draws rather than
+the ripple peaks it charges at, and the reference energy is an assumed device rather than a measured
+one. Those are the limits, stated where they belong.
 
 The number worth having is the crossing: below it the bridge loses conduction, above it switching, and
 the frequency where they meet is what a switching-frequency choice is actually trading against.
@@ -37,9 +46,43 @@ V_REF_V: float = 400.0
 I_REF_A: float = 10.0
 
 
-def conduction_loss(i_rms: float, rds_on_ohm: float = RDS_ON_OHM, phases: int = 3) -> float:
-    """Bridge conduction loss, W: one device per phase at any instant, so ``3 rds i_rms^2``."""
-    return phases * rds_on_ohm * i_rms * i_rms
+#: points in the integral over one fundamental period that the ripple variance needs
+RIPPLE_STEPS: int = 512
+
+
+def conduction_loss(i_rms: float, rds_on_ohm: float = RDS_ON_OHM, phases: int = 3,
+                    ripple_var_a2: float = 0.0) -> float:
+    """Bridge conduction loss, W: one device per phase at any instant, so ``3 rds i_rms^2``.
+
+    ``ripple_var_a2`` is the cycle-averaged variance of the switching ripple, in A^2. The current
+    squared is the fundamental's mean square plus the ripple's variance, so a ripple the size of the
+    load adds a third of it again to the loss.
+    """
+    return phases * rds_on_ohm * (i_rms * i_rms + ripple_var_a2)
+
+
+def ripple_variance_a2(motor, i_rms: float, fsw_hz: float, modulation: float = 0.85,
+                       steps: int = RIPPLE_STEPS) -> float:
+    """Cycle-averaged variance of the switching ripple in one phase, A^2.
+
+    The current inside a period is a triangle whose peak-to-peak is ``vdc d (1 - d) / (L fsw)``,
+    where ``d`` is that phase's duty at that instant. A triangle's variance about its own mean is
+    ``delta^2 / 12``, and the duty sweeps across the fundamental as ``0.5 + e(theta) / vdc``, so the
+    variance the loss integral wants is the average of ``delta^2 / 12`` over one electrical period.
+    At zero back-EMF the duty is 0.5 everywhere and this reduces to ``(vdc / (4 L fsw))^2 / 12``.
+    """
+    i_peak = i_rms * math.sqrt(2.0)
+    v_phase_peak = modulation * motor["vmax"]
+    inside = v_phase_peak ** 2 - (i_peak * motor["R"]) ** 2
+    e_phase_peak = math.sqrt(max(inside, 0.0))
+    vdc = motor["vdc_v"]
+    total = 0.0
+    for k in range(steps):
+        theta = 2.0 * math.pi * (k + 0.5) / steps
+        duty = 0.5 + e_phase_peak * math.sin(theta) / vdc
+        delta = vdc * duty * (1.0 - duty) / (motor["L"] * fsw_hz)
+        total += delta * delta / 12.0
+    return total / steps
 
 
 def switching_energy(vdc_v: float, i_a: float, e_ref_j: float = E_SW_REF_J,
@@ -72,7 +115,7 @@ def diode_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vf_v: float = 0.
 
 def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0,
           rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J,
-          vf_v: float = 0.7, modulation: float = 0.85) -> dict:
+          vf_v: float = 0.7, modulation: float = 0.85, ripple: bool = True) -> dict:
     """Every loss at one operating point, and the efficiency that comes out of them.
 
     ``i_rms`` is the phase current the motor draws, so the copper loss in the winding and the
@@ -94,7 +137,9 @@ def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0
     wm = e_phase_peak / motor["ke"]
     p_out = 3.0 * (motor["ke"] * wm / math.sqrt(2.0)) * i_rms
     p_cu = 3.0 * i_rms * i_rms * motor["R"]
-    p_cond = conduction_loss(i_rms, rds_on_ohm)
+    ripple_var = (ripple_variance_a2(motor, i_rms, fsw_hz, modulation) if ripple else 0.0)
+    p_cond = conduction_loss(i_rms, rds_on_ohm, ripple_var_a2=ripple_var)
+    p_cond_dc = conduction_loss(i_rms, rds_on_ohm)
     p_sw = switching_loss(fsw_hz, vdc, i_peak, e_ref_j)
     p_diode = diode_loss(i_rms, fsw_hz, dead_time_s, vf_v)
     p_inv = p_cond + p_sw + p_diode
@@ -103,23 +148,48 @@ def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0
             "rds_on_ohm": rds_on_ohm, "modulation": modulation,
             "wm_rad_s": wm, "rpm": wm * 60.0 / (2.0 * math.pi),
             "p_out_w": p_out, "p_copper_w": p_cu, "p_conduction_w": p_cond,
+            "p_conduction_mean_w": p_cond_dc, "ripple_var_a2": ripple_var,
+            "ripple_share_pct": (100.0 * (p_cond - p_cond_dc) / p_cond_dc) if p_cond_dc else None,
             "p_switching_w": p_sw, "p_diode_w": p_diode, "p_inverter_w": p_inv,
             "p_in_w": p_in, "efficiency": p_out / p_in if p_in else None,
             "inverter_share_pct": 100.0 * p_inv / p_in if p_in else None,
-            "conduction_share_pct": 100.0 * p_cond / p_inv if p_inv else None}
+            "conduction_share_pct": 100.0 * p_cond / p_inv if p_inv else None,
+            "p_inverter_mean_w": p_cond_dc + p_sw + p_diode}
+
+
+#: the frequency the ripple variance is computed at; it scales as 1/fsw^2 from there
+RIPPLE_REF_HZ: float = 20000.0
 
 
 def crossover_fsw(motor, i_rms: float, rds_on_ohm: float = RDS_ON_OHM,
-                  e_ref_j: float = E_SW_REF_J) -> float:
+                  e_ref_j: float = E_SW_REF_J, ripple: bool = True) -> float:
     """The switching frequency at which switching loss equals conduction loss, Hz.
 
-    ``3 rds i_rms^2 = 6 fsw k vdc (2/pi) i_peak`` solved for ``fsw``: below it the bridge is paying
-    for resistance, above it for transitions.
+    ``3 rds (i_rms^2 + var) = 6 fsw k vdc (2/pi) i_peak`` solved for ``fsw``: below it the bridge is
+    paying for resistance, above it for transitions. With the ripple in, this is a root rather than a
+    division, because the ripple variance falls as ``1/fsw^2``: the conduction loss chases the
+    switching loss from below as the frequency rises, and a light load crosses at a frequency where
+    its own ripple is what the bridge is paying for.
     """
     k = e_ref_j / (V_REF_V * I_REF_A)
     i_peak = i_rms * math.sqrt(2.0)
-    per_hz = 6.0 * k * motor["vdc_v"] * (2.0 / math.pi) * i_peak
-    return conduction_loss(i_rms, rds_on_ohm) / per_hz if per_hz else float("inf")
+    var_ref = ripple_variance_a2(motor, i_rms, RIPPLE_REF_HZ) if ripple else 0.0
+
+    def gap(f: float) -> float:
+        cond = conduction_loss(i_rms, rds_on_ohm,
+                              ripple_var_a2=var_ref * (RIPPLE_REF_HZ / f) ** 2)
+        return cond - 6.0 * f * k * motor["vdc_v"] * (2.0 / math.pi) * i_peak
+
+    lo, hi = 1.0e2, 1.0e7
+    if gap(lo) <= 0.0:
+        return lo
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if gap(mid) > 0.0:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
 
 
 def fsw_sweep(motor, i_rms: float = 5.0, fsw_list=(5000.0, 10000.0, 20000.0, 40000.0, 80000.0),
@@ -149,6 +219,8 @@ def crossover_sweep(motor, currents=(0.5, 1.0, 2.0, 5.0, 10.0),
         f = crossover_fsw(motor, i, rds_on_ohm, e_ref_j)
         at20 = drive(motor, i, 20000.0, 0.5e-6, rds_on_ohm, e_ref_j)
         rows.append({"i_rms": i, "crossover_hz": f,
+                     "crossover_mean_only_hz": crossover_fsw(motor, i, rds_on_ohm, e_ref_j,
+                                                             ripple=False),
                      "conduction_at_20k_w": at20["p_conduction_w"],
                      "switching_at_20k_w": at20["p_switching_w"],
                      "switching_dominates": at20["p_switching_w"] > at20["p_conduction_w"]})

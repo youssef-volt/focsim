@@ -1184,13 +1184,39 @@ _d = _losses.drive(_mo, 5.0, 20000.0, 0.5e-6)
 check("the drive's energy balance closes: in equals out plus every loss",
       abs(_d["p_in_w"] - (_d["p_out_w"] + _d["p_copper_w"] + _d["p_inverter_w"])) < 1e-9)
 _f = _losses.crossover_fsw(_mo, 5.0)
-check("the crossing is where the two losses are equal, and conduction wins below it",
-      abs(_losses.conduction_loss(5.0) - _losses.switching_loss(_f, _mo["vdc_v"], 5.0 * math.sqrt(2))) < 1e-6)
+_var_at_f = _losses.ripple_variance_a2(_mo, 5.0, _f)
+check("the crossing is where the two losses are equal, ripple included, and conduction wins below it",
+      abs(_losses.conduction_loss(5.0, ripple_var_a2=_var_at_f)
+          - _losses.switching_loss(_f, _mo["vdc_v"], 5.0 * math.sqrt(2))) < 1e-6)
 _cross = _losses.crossover_sweep(_mo)
-check("the crossing rises with current, so light load is switching-dominated",
-      all(a["crossover_hz"] < b["crossover_hz"] for a, b in zip(_cross, _cross[1:]))
-      and _cross[0]["switching_dominates"] and not _cross[-1]["switching_dominates"],
+check("the crossing rises with current above 1 A and flattens where the ripple dominates",
+      all(a["crossover_hz"] < b["crossover_hz"] for a, b in zip(_cross[1:], _cross[2:]))
+      and abs(_cross[0]["crossover_hz"] / _cross[1]["crossover_hz"] - 1.0) < 0.05
+      and not _cross[0]["switching_dominates"] and not _cross[-1]["switching_dominates"],
       [(r["i_rms"], round(r["crossover_hz"])) for r in _cross])
+# the ripple: a triangle's variance is delta^2/12, and the duty integral has a closed form at zero
+# back-EMF, which is what makes this a model rather than a fudge factor
+_tri = [abs(((k % 100) / 50.0) - 1.0) for k in range(10000)]   # a triangle of peak-to-peak 1
+_tri_mean = sum(_tri) / len(_tri)
+_tri_var = sum((x - _tri_mean) ** 2 for x in _tri) / len(_tri)
+check("a triangular ripple has variance delta^2/12 about its mean",
+      abs(_tri_var - 1.0 / 12.0) < 1e-4, (_tri_var, 1.0 / 12.0))
+check("at zero back-EMF the duty is 0.5 everywhere and the variance is the closed form",
+      abs(_losses.ripple_variance_a2(_mo, 5.0, 20000.0, modulation=0.0)
+          - (_mo["vdc_v"] / (4 * _mo["L"] * 20000.0)) ** 2 / 12.0) < 1e-12)
+check("the ripple variance falls as the square of the switching frequency",
+      abs(_losses.ripple_variance_a2(_mo, 5.0, 40000.0)
+          - 0.25 * _losses.ripple_variance_a2(_mo, 5.0, 20000.0)) < 1e-12)
+check("the ripple raises the light-load crossing and barely touches the rated one",
+      _losses.crossover_fsw(_mo, 1.0) > 1.4 * _losses.crossover_fsw(_mo, 1.0, ripple=False)
+      and abs(_losses.crossover_fsw(_mo, 5.0) / _losses.crossover_fsw(_mo, 5.0, ripple=False) - 1.0) < 0.02,
+      (_losses.crossover_fsw(_mo, 1.0), _losses.crossover_fsw(_mo, 1.0, ripple=False)))
+check("the conduction loss the ripple adds is what the README says it is",
+      "%.3f A^2" % _losses.ripple_variance_a2(_mo, 5.0, 20000.0) in _readme
+      and "+80%% at 1 A" % () in _readme
+      and "%.0f kHz to %.0f kHz" % (_losses.crossover_fsw(_mo, 1.0, ripple=False) / 1000.0,
+                                    _losses.crossover_fsw(_mo, 1.0) / 1000.0) in _readme,
+      _losses.ripple_variance_a2(_mo, 5.0, 20000.0))
 _lrep = _losses.report("5065-hub", 5.0)
 check("the README quotes the loss tables it measured",
       _losses.to_markdown(_lrep["rows"]) in _readme
