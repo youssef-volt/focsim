@@ -1629,6 +1629,11 @@ python3 tests/test_focsim.py      # 226 checks, and the design and rate tables a
 python3 tools/parity_check.py
 ```
 
+The check that these are the numbers the current code produces: clone the repository, run the
+generator above, and require `git status` empty. Nothing here is cached, so that re-simulates
+every number rather than replaying a saved file.
+
+
 Step 3 reads only the files in `results/`, so the figures rebuild without re-running anything (the
 sensing figure reads `results/sensing.json`, which step 7 writes). The whole pipeline takes a couple
 of seconds.
