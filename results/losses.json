@@ -1,6 +1,7 @@
 {
  "motor": "5065-hub",
  "i_rms": 5.0,
+ "dead_time_s": 5e-07,
  "rows": [
   {
    "i_rms": 5.0,

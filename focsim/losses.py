@@ -167,11 +167,17 @@ def crossover_markdown(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def report(motor_name: str = "5065-hub", i_rms: float = 5.0) -> dict:
-    """The sweep for one example motor, plus the crossing and the loss balance."""
+def report(motor_name: str = "5065-hub", i_rms: float = 5.0,
+           dead_time_s: float = 0.5e-6) -> dict:
+    """The sweep for one example motor, plus the crossing and the loss balance.
+
+    ``dead_time_s`` is the same knob the switching-level model takes, and it is here because the
+    diode drop during the dead interval is a loss the bridge pays for every period: half a microsecond
+    at 20 kHz is 0.30 W on this motor, a fifth of the conduction loss.
+    """
     m = motor_mod.get(motor_name)
-    rows = fsw_sweep(m, i_rms)
-    return {"motor": motor_name, "i_rms": i_rms, "rows": rows,
+    rows = fsw_sweep(m, i_rms, dead_time_s=dead_time_s)
+    return {"motor": motor_name, "i_rms": i_rms, "dead_time_s": dead_time_s, "rows": rows,
             "current_sweep": crossover_sweep(m),
             "crossover_hz": crossover_fsw(m, i_rms),
             "shipped_fsw_hz": 20000.0,

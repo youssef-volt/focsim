@@ -694,8 +694,7 @@ def cmd_switching(args):
 
 def cmd_losses(args):
     """What the bridge costs: conduction against switching, and the frequency where they cross."""
-    rep = losses.report(args.motor, args.current)
-    rep["dead_time_s"] = args.dead_time
+    rep = losses.report(args.motor, args.current, args.dead_time)
     if args.out:
         os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "losses.json"), "w") as fh:
