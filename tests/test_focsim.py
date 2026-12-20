@@ -1258,6 +1258,26 @@ _bad_t = [line for line in _losses.temperature_markdown(_tt).splitlines()
           if " ".join(line.split()) not in " ".join(readme.split())]
 check("the README quotes the temperature table it measured", not _bad_t, _bad_t)
 
+# the switching term's temperature coefficient, swept: what the omission was worth
+_tc = _losses.bridge_thermal_tempco_sweep(_mo, 5.0, 20000.0, 0.5e-6)
+check("the switching tempco sweep is four coefficients on two thermal paths", len(_tc) == 8)
+_by = {(round(r["tempco_per_k"], 4), r["rth_k_per_w"]): r for r in _tc}
+check("more temperature coefficient settles hotter, monotonically",
+      all(_by[(b, 10.0)]["junction_c"] > _by[(a, 10.0)]["junction_c"]
+          for a, b in zip(_losses.E_SW_TEMPCO_SWEEP, _losses.E_SW_TEMPCO_SWEEP[1:])))
+check("and the whole effect at 5 A is under a kelvin even at 0.5%/K",
+      _by[(0.005, 10.0)]["junction_c"] - _by[(0.0, 10.0)]["junction_c"] < 1.0,
+      (_by[(0.005, 10.0)]["junction_c"], _by[(0.0, 10.0)]["junction_c"]))
+check("zero coefficient reproduces the shipped bridge thermal table",
+      abs(_by[(0.0, 10.0)]["junction_c"] - _bt[3]["junction_c"]) < 1e-9
+      and abs(_by[(0.0, 1.0)]["junction_c"] - _bt[0]["junction_c"]) < 1e-9,
+      (_by[(0.0, 10.0)], _bt[3]))
+_readme_tc = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "README.md")).read()
+check("the README quotes the whole switching tempco table",
+      all(line in _readme_tc for line in
+          _losses.bridge_thermal_tempco_markdown(_tc).splitlines()))
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

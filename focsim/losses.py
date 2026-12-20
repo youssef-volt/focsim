@@ -109,15 +109,23 @@ def switching_energy(vdc_v: float, i_a: float, e_ref_j: float = E_SW_REF_J,
     return e_ref_j * (abs(vdc_v) / v_ref_v) * (abs(i_a) / i_ref_a)
 
 
+#: how fast the switching energy itself rises with junction temperature, per K. Zero is what this
+#: package shipped with; a real device's tail current and gate charge both grow with temperature, and
+#: the coefficient is a property of the die nobody here has a datasheet for, which is why it is swept.
+E_SW_TEMPCO_PER_K: float = 0.0
+
+
 def switching_loss(fsw_hz: float, vdc_v: float, i_peak_a: float, e_ref_j: float = E_SW_REF_J,
-                   v_ref_v: float = V_REF_V, i_ref_a: float = I_REF_A, devices: int = 6) -> float:
+                   v_ref_v: float = V_REF_V, i_ref_a: float = I_REF_A, devices: int = 6,
+                   t_junction_c: float = T_REF_C, e_tempco_per_k: float = E_SW_TEMPCO_PER_K) -> float:
     """Bridge switching loss for a sinusoidal current, W.
 
     ``devices`` transitions per period - six for a three-phase bridge - and the current averaged over
     a period as ``(2/pi) i_peak``, which is what a sine spends its time at.
     """
     i_avg = (2.0 / math.pi) * abs(i_peak_a)
-    return devices * fsw_hz * switching_energy(vdc_v, i_avg, e_ref_j, v_ref_v, i_ref_a)
+    e_ref = e_ref_j * (1.0 + e_tempco_per_k * (t_junction_c - T_REF_C))
+    return devices * fsw_hz * switching_energy(vdc_v, i_avg, e_ref, v_ref_v, i_ref_a)
 
 
 def diode_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vf_v: float = 0.7) -> float:
@@ -134,7 +142,7 @@ def diode_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vf_v: float = 0.
 def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0,
           rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J,
           vf_v: float = 0.7, modulation: float = 0.85, ripple: bool = True,
-          t_junction_c: float = T_REF_C) -> dict:
+          t_junction_c: float = T_REF_C, e_tempco_per_k: float = E_SW_TEMPCO_PER_K) -> dict:
     """Every loss at one operating point, and the efficiency that comes out of them.
 
     ``i_rms`` is the phase current the motor draws, so the copper loss in the winding and the
@@ -163,7 +171,8 @@ def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0
     vf_hot = vf_at(vf_v, t_junction_c)
     p_cond = conduction_loss(i_rms, rds_hot, ripple_var_a2=ripple_var)
     p_cond_dc = conduction_loss(i_rms, rds_hot)
-    p_sw = switching_loss(fsw_hz, vdc, i_peak, e_ref_j)
+    p_sw = switching_loss(fsw_hz, vdc, i_peak, e_ref_j, t_junction_c=t_junction_c,
+                          e_tempco_per_k=e_tempco_per_k)
     p_diode = diode_loss(i_rms, fsw_hz, dead_time_s, vf_hot)
     p_inv = p_cond + p_sw + p_diode
     p_in = p_out + p_cu + p_inv
@@ -272,7 +281,8 @@ BRIDGE_RTHS = (1.0, 2.0, 5.0, 10.0)
 
 def bridge_thermal(motor, i_rms: float = 5.0, fsw_hz: float = 20000.0,
                    dead_time_s: float = 0.5e-6, rths=BRIDGE_RTHS,
-                   ambient_c: float = 25.0, **kw) -> list[dict]:
+                   ambient_c: float = 25.0, e_tempco_per_k: float = E_SW_TEMPCO_PER_K,
+                   **kw) -> list[dict]:
     """Where the bridge's own junction temperature settles, and what the loss becomes there.
 
     The Limits said the junction temperature was an input rather than a solution: the loss depends on
@@ -287,13 +297,15 @@ def bridge_thermal(motor, i_rms: float = 5.0, fsw_hz: float = 20000.0,
     for rth in rths:
         t = ambient_c
         for _ in range(80):
-            p = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=t, **kw)["p_inverter_w"]
+            p = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=t,
+                      e_tempco_per_k=e_tempco_per_k, **kw)["p_inverter_w"]
             nxt = ambient_c + rth * p
             if abs(nxt - t) < 1e-9:
                 t = nxt
                 break
             t = nxt
-        p = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=t, **kw)["p_inverter_w"]
+        p = drive(motor, i_rms, fsw_hz, dead_time_s, t_junction_c=t,
+                  e_tempco_per_k=e_tempco_per_k, **kw)["p_inverter_w"]
         rows.append({"rth_k_per_w": rth, "junction_c": t, "inverter_w": p,
                      "cold_w": cold["p_inverter_w"],
                      "rise_pct": 100.0 * (p / cold["p_inverter_w"] - 1.0)})
@@ -306,6 +318,42 @@ def bridge_thermal_markdown(rows: list[dict]) -> str:
     for r in rows:
         out.append("| %.0f K/W | %.1f C | %.3f W | %+.1f%% |" % (
             r["rth_k_per_w"], r["junction_c"], r["inverter_w"], r["rise_pct"]))
+    return "\n".join(out)
+
+
+#: switching-energy temperature coefficients to sweep, per K: zero (what this package shipped), a
+#: gentle SiC-like slope, and a silicon IGBT's several tenths of a percent
+E_SW_TEMPCO_SWEEP = (0.0, 0.001, 0.002, 0.005)
+
+
+def bridge_thermal_tempco_sweep(motor, i_rms: float = 5.0, fsw_hz: float = 20000.0,
+                                dead_time_s: float = 0.5e-6, rths=(1.0, 10.0),
+                                tempcos=E_SW_TEMPCO_SWEEP, ambient_c: float = 25.0) -> list[dict]:
+    """What a switching loss that grows with temperature does to the settled junction.
+
+    The Limits say the switching term carries no temperature of its own, while the conduction term
+    does. That asymmetry is a choice, not a measurement: a real device's switching energy rises with
+    junction temperature too, by a few tenths of a percent per kelvin, and the coefficient depends on
+    the die. So sweep it and report where the junction settles - the fixed point is what a thermal
+    design is sized on, and a loss that grows with temperature moves it.
+    """
+    rows = []
+    for tc in tempcos:
+        for r in bridge_thermal(motor, i_rms, fsw_hz, dead_time_s, rths=rths, ambient_c=ambient_c,
+                                e_tempco_per_k=tc):
+            rows.append({"tempco_per_k": tc, "rth_k_per_w": r["rth_k_per_w"],
+                         "junction_c": r["junction_c"], "inverter_w": r["inverter_w"],
+                         "rise_pct": r["rise_pct"]})
+    return rows
+
+
+def bridge_thermal_tempco_markdown(rows: list[dict]) -> str:
+    out = ["| switching-energy tempco | bridge Rth | junction temperature | inverter loss | rise over 25 C |",
+           "| ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.2f %%/K | %.0f K/W | %.1f C | %.3f W | %+.1f%% |" % (
+            100.0 * r["tempco_per_k"], r["rth_k_per_w"], r["junction_c"],
+            r["inverter_w"], r["rise_pct"]))
     return "\n".join(out)
 
 

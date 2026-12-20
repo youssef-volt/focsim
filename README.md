@@ -842,12 +842,40 @@ point reaches - and what the crossing does is move with the temperature you are 
 not with one the drive finds for itself.
 
 One thing this does not do: the switching term still charges the current at its mean over a period
-rather than at the ripple peaks it actually commutates, and it carries no temperature of its own,
-though a real device's transition energy does rise with temperature. Both need the transition energy
-as a function of current and temperature rather than a single reference, which is a measured device
-curve this package does not have. The reference energy is an assumed device; `--rds-on`-style knobs
-are not exposed on the CLI because the point of the table is the crossing, which moves with the
-device parameters rather than staying put.
+rather than at the ripple peaks it actually commutates. The other half of that sentence is now
+measured instead of asserted. A real device's transition energy rises with junction temperature, and
+this model had no coefficient for it while the conduction term did - an asymmetry that was a choice
+and not a measurement. `e_tempco_per_k` is that coefficient, and it is swept rather than picked,
+because the die is a device nobody here has a curve for:
+
+```bash
+python3 -c "from focsim import losses, motor; print(losses.bridge_thermal_tempco_markdown(losses.bridge_thermal_tempco_sweep(motor.get('5065-hub'))))"
+```
+```
+| switching-energy tempco | bridge Rth | junction temperature | inverter loss | rise over 25 C |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.00 %/K | 1 K/W | 27.2 C | 2.246 W | +0.5% |
+| 0.00 %/K | 10 K/W | 48.6 C | 2.360 W | +5.6% |
+| 0.10 %/K | 1 K/W | 27.2 C | 2.247 W | +0.6% |
+| 0.10 %/K | 10 K/W | 48.7 C | 2.370 W | +6.1% |
+| 0.20 %/K | 1 K/W | 27.2 C | 2.248 W | +0.6% |
+| 0.20 %/K | 10 K/W | 48.8 C | 2.380 W | +6.5% |
+| 0.50 %/K | 1 K/W | 27.3 C | 2.250 W | +0.7% |
+| 0.50 %/K | 10 K/W | 49.1 C | 2.410 W | +7.9% |
+```
+
+The omission is worth half a kelvin, and that is the answer rather than a caveat. At 5 A rms on the
+5065 through the worst 10 K/W path, a coefficient of 0.5%/K - at the top of what a silicon device
+does - moves the settled junction from 48.6 to 49.1 C and the loss from 2.360 to 2.410 W, and through
+a 1 K/W path it moves it by a tenth of a kelvin. Two other operating points say the same thing from
+the other side: 1 A at 20 kHz moves by 0.0 C and 1 A at 60 kHz by 0.0 C, because the total bridge loss
+there is under half a watt and the junction barely leaves ambient whatever its temperature
+coefficient is. So the switching term's missing temperature is not where this model's thermal answer
+is decided - the on-resistance is, and that coefficient was already in.
+
+The reference energy is still an assumed device; `--rds-on`-style knobs are not exposed on the CLI
+because the point of the table is the crossing, which moves with the device parameters rather than
+staying put.
 
 ## An observer instead of a difference, and the bandwidth it can be run at
 
@@ -1675,7 +1703,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 233 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 238 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1739,9 +1767,11 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   27 C through 1 K/W and 49 C through 10 K/W, so the 125 C column is a bound rather than a
   temperature this drive reaches. The resistance itself is assumed, like every other device
   parameter here, and there is no package model to derive it from. Gate drive, the diode's
-  reverse recovery and the switches' capacitance are still absent, the switching term carries no
-  temperature of its own, and it charges a current at its mean over a period rather than at its
-  ripple peaks. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
+  reverse recovery and the switches' capacitance are still absent, and the switching term charges a
+  current at its mean over a period rather than at its ripple peaks. The switching term's missing
+  temperature is closed now (`e_tempco_per_k`, swept in the section above): at 0.5%/K through the
+  worst 10 K/W path the junction settles half a kelvin higher, and at 1 A or through a 1 K/W path it
+  does not move, so that omission is not what decides this drive's thermal answer. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one
   piece of the sensing chain that changes a design decision: at 700 Hz a 200 us filter does nothing
   (0.50 A of ripple against 0.48 A), and at 3 kHz the same filter takes the ripple to 3.00 A. A loop
   designed on the average-value plant cannot see that lag. That
