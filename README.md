@@ -1703,7 +1703,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 298 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 278 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
