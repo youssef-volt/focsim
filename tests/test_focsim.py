@@ -1340,6 +1340,30 @@ check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))
 
+
+# --- the winding temperature from the drive's own voltage and current
+from focsim import thermal_estimate as _te
+_m5065 = motor_mod.get("5065-hub")
+_clean = _te.estimate_table(_m5065)
+check("with nothing unmodelled the estimate is the winding's own temperature",
+      all(abs(r["error_k"]) < 0.1 for r in _clean["rows"]),
+      [round(r["error_k"], 2) for r in _clean["rows"]])
+check("a series resistance the drive does not model reads as a hotter winding",
+      all(20.0 < r["error_k"] < 30.0 for r in _te.estimate_table(_m5065, bridge_ohm=0.005)["rows"]),
+      [round(r["error_k"], 1) for r in _te.estimate_table(_m5065, bridge_ohm=0.005)["rows"]])
+_noise = _te.noise_table(_m5065)
+check("more shunt noise spreads the estimate and never sharpens it",
+      all(a["spread_k"] < b["spread_k"] for a, b in zip(_noise["rows"], _noise["rows"][1:])),
+      [(r["noise_a"], round(r["spread_k"], 2)) for r in _noise["rows"]])
+_foc_readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "README.md")).read()
+for _line in _te.estimate_markdown(_clean).splitlines():
+    check("the README quotes the clean estimate table", _line in _foc_readme, _line)
+for _line in _te.estimate_markdown(_te.estimate_table(_m5065, bridge_ohm=0.005)).splitlines():
+    check("the README quotes the bridge-resistance table", _line in _foc_readme, _line)
+for _line in _te.noise_markdown(_noise).splitlines():
+    check("the README quotes the noise table", _line in _foc_readme, _line)
+
 print()
 if fails:
     print("%d failure(s)" % len(fails))

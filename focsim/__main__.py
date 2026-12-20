@@ -12,7 +12,7 @@ import json
 import os
 import textwrap
 
-from . import losses, adapt, autotune, cascade, coupling, encoder, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
+from . import losses, adapt, autotune, cascade, coupling, encoder, fieldweakening, loops, metrics, motor as motor_mod, sensing, sim, switching, thermal_estimate, winding
 
 # Chosen design targets, not tuned per run: a current loop at 1 kHz or below, and a
 # speed loop ten times slower. Both stay well under the 20 kHz control rate.
@@ -850,6 +850,15 @@ def build_parser():
     wd.add_argument("--json", action="store_true")
     wd.set_defaults(func=cmd_winding)
 
+    te = sub.add_parser("thermal-estimate",
+                        help="the winding temperature from the drive's own voltage and current")
+    te.add_argument("--motor", default="5065-hub", choices=sorted(motor_mod.EXAMPLES))
+    te.add_argument("--noise", type=float, default=0.02, help="current-sense noise, A")
+    te.add_argument("--bridge-ohm", type=float, default=0.005,
+                    help="a series resistance the drive does not model, ohm")
+    te.add_argument("--json", action="store_true")
+    te.set_defaults(func=cmd_thermal_estimate)
+
     en = sub.add_parser("encoder", help="what an encoder's resolution costs the speed estimate")
     en.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
     en.add_argument("--counts", type=int, nargs="+", default=list(encoder.COUNTS))
@@ -948,6 +957,24 @@ def build_parser():
     t.add_argument("--json", action="store_true")
     t.set_defaults(func=cmd_tune)
     return p
+
+
+def cmd_thermal_estimate(args):
+    """The winding's temperature from the drive's own voltage and current, and what biases it."""
+    mo = motor_mod.get(args.motor)
+    clean = thermal_estimate.estimate_table(mo, noise_a=args.noise)
+    dirty = thermal_estimate.estimate_table(mo, noise_a=args.noise, bridge_ohm=args.bridge_ohm)
+    noise = thermal_estimate.noise_table(mo)
+    if args.json:
+        print(json.dumps({"clean": clean, "bridge": dirty, "noise": noise}, indent=1))
+        return
+    print("no unmodelled resistance")
+    print(thermal_estimate.estimate_markdown(clean))
+    print("")
+    print("with %.1f mOhm of bridge resistance the drive does not model" % (1000 * args.bridge_ohm))
+    print(thermal_estimate.estimate_markdown(dirty))
+    print("")
+    print(thermal_estimate.noise_markdown(noise))
 
 
 def cmd_winding(args):

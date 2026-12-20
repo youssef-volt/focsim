@@ -1703,7 +1703,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 278 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 298 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1802,6 +1802,55 @@ So the missing temperature costs a drive two different things, and only one of t
 second is the smaller of the two at these currents and the one a car notices. The temperature is an
 input here as it is everywhere in this package - what the winding actually reaches in a run is the
 `winding` module's job, and nothing couples the two.
+
+## The winding's temperature from the drive's own voltage and current
+
+The Limits say nothing here fits a temperature from R while the loop runs, which is what a derating
+schedule would need. `thermal-estimate` is the smallest thing that does: at a settled operating point
+the voltage the drive applied is `R i + ke wm`, so a regression of applied voltage on measured current
+gives R, and copper's coefficient turns R into a temperature. No sensor, no thermal model.
+
+```bash
+python3 -m focsim thermal-estimate --motor 5065-hub
+```
+```
+| true winding | true R | estimated R | estimated winding | error |
+| ---: | ---: | ---: | ---: | ---: |
+| 25 C | 0.0510 ohm | 0.0510 ohm | 25.0 C | +0.0 K |
+| 60 C | 0.0579 ohm | 0.0579 ohm | 60.0 C | +0.0 K |
+| 100 C | 0.0657 ohm | 0.0657 ohm | 100.0 C | +0.0 K |
+| 120 C | 0.0697 ohm | 0.0697 ohm | 120.0 C | +0.0 K |
+```
+
+That table is exact and it is not a result: inside this model the drive knows exactly what voltage it
+applied, so the regression has nothing to get wrong. The number that decides whether this is a
+thermometer or a guess is what the drive does *not* model, and the one thing it cannot tell from a
+hot winding is a resistance in series with it:
+
+```
+| true winding | true R | estimated R | estimated winding | error |
+| ---: | ---: | ---: | ---: | ---: |
+| 25 C | 0.0510 ohm | 0.0560 ohm | 50.5 C | +25.5 K |
+| 60 C | 0.0579 ohm | 0.0629 ohm | 85.5 C | +25.5 K |
+| 100 C | 0.0657 ohm | 0.0707 ohm | 125.5 C | +25.5 K |
+| 120 C | 0.0697 ohm | 0.0747 ohm | 145.5 C | +25.5 K |
+```
+
+Five milliohms of unmodelled bridge resistance reads as 25.5 K of extra winding - five kelvin per
+milliohm on this motor, because its R is 51 mOhm and copper moves 0.39% per kelvin. The device
+resistance the bridge section prices at 117 mA of error at the rail is, in this estimate, 26 K. So an
+R-based thermometer is only as good as the drive's knowledge of its own series resistance, and the
+shunt is not the limit:
+
+| current-sense noise | mean estimate | spread over five seeds |
+| ---: | ---: | ---: |
+| 0.02 A | 100.1 C | 0.24 K |
+| 0.10 A | 100.5 C | 1.15 K |
+| 0.50 A | 105.7 C | 5.04 K |
+
+At a shunt noise of 20 mA - a tenth of a percent of this motor's rated current - the estimate is good
+to a quarter of a kelvin; at 0.5 A, ten percent, it is good to five and biased high by six. That is
+the whole trade: the estimator works, and what it needs is the device resistance, not a quieter shunt.
 
 ## Limits
 
@@ -1904,8 +1953,10 @@ input here as it is everywhere in this package - what the winding actually reach
   adapts them as the bus sags or the motor heats. `bus` prices the first half, and `adapt --hot`
   prices the second: it runs the cold gains on a hot winding and the same rule redesigned at that
   temperature, and reports what the redesign buys. Neither is an adaptation in the running loop -
-  the drive still runs one gain set - and nothing here measures or estimates the winding's own
-  temperature, which is what a schedule would need. `winding` computes the temperature a held current
+  the drive still runs one gain set. The winding's own temperature is estimated now, from the drive's
+  voltage and current (`thermal-estimate`, the section above): exact in this model, and 5.1 K per
+  milliohm of unmodelled series resistance, which is what decides whether it is a thermometer or a
+  guess. Nothing yet feeds that estimate back into a gain or a limit. `winding` computes the temperature a held current
   produces and how long it takes to get there, from a lumped model with assumed thermal resistance and
   capacity - no airflow, no iron loss, no hot spot inside the slot, no cooling curve after the current
   stops - and it estimates the temperature of a duty, not of the running drive: nothing here fits a
