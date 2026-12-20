@@ -1335,10 +1335,7 @@ for _line in _coupling.hot_winding_markdown(_hot).splitlines():
     if _line.startswith("|"):
         check("the hot-winding table row is in the README", _line in _readme, _line)
 
-_m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
-check("the reproduce block states the real number of checks",
-      bool(_m) and int(_m.group(1)) == ran[0] + 1,
-      "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))
+
 
 
 # --- the winding temperature from the drive's own voltage and current
@@ -1363,6 +1360,35 @@ for _line in _te.estimate_markdown(_te.estimate_table(_m5065, bridge_ohm=0.005))
     check("the README quotes the bridge-resistance table", _line in _foc_readme, _line)
 for _line in _te.noise_markdown(_noise).splitlines():
     check("the README quotes the noise table", _line in _foc_readme, _line)
+
+
+# the switching term at the ripple peaks, which is what a commutation actually carries
+from focsim import losses as _lo
+_sw_rip = _lo.switching_ripple_sweep(_m5065)
+_by_i = {r["i_rms"]: r for r in _sw_rip}
+check("the mean-current switching term understates the ripple-peak one by several times at light load",
+      _by_i[0.2]["ratio"] > 5.0 and _by_i[0.5]["ratio"] > 2.5, [(r["i_rms"], r["ratio"]) for r in _sw_rip])
+check("and the two agree once the load is large against its own ripple, which is the control",
+      abs(_by_i[5.0]["ratio"] - 1.0) < 0.10, _by_i[5.0]["ratio"])
+check("the commutation current at 0.2 A is the ripple, not the fundamental",
+      _by_i[0.2]["i_avg_a"] > 5.0 * _by_i[0.2]["i_avg_fundamental_a"],
+      (_by_i[0.2]["i_avg_a"], _by_i[0.2]["i_avg_fundamental_a"]))
+check("and the verdict flips: switching dominates at light load once the peaks are charged",
+      not _by_i[0.2]["switching_dominates_mean"] and _by_i[0.2]["switching_dominates_ripple"],
+      _by_i[0.2])
+check("the crossing at 0.2 A more than halves when the ripple peaks are charged",
+      _by_i[0.2]["crossover_ripple_hz"] < 0.5 * _by_i[0.2]["crossover_hz"],
+      (_by_i[0.2]["crossover_hz"], _by_i[0.2]["crossover_ripple_hz"]))
+for _line in _lo.switching_ripple_markdown(_sw_rip).splitlines():
+    check("the README quotes the ripple-peak switching table", _line in _foc_readme, _line)
+
+# the count guard belongs at the end: where it sat, it compared the README with the checks that ran
+# before it, so every check added after it - including this section's - was invisible to it and the
+# stated count had drifted from 298 to 310.
+_m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
+check("the reproduce block states the real number of checks",
+      bool(_m) and int(_m.group(1)) == ran[0] + 1,
+      "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))
 
 print()
 if fails:

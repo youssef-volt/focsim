@@ -789,6 +789,51 @@ loss at 5 A rms, +80% at 1 A, +321% at 0.5 A and +890% at 0.3 A, and it lifts th
 from 15 kHz to 24 kHz. So the crossing stays above 20 kHz at every current in the table, and a 20 kHz
 drive is resistance-dominated at idle as well as at rated current.
 
+### The ripple peaks, which the switching term was not charged for
+
+Everything above prices the switching loss at the current the motor draws, `(2/pi) i_peak`, and the
+Limits have said so since the module was written: the term "still uses the current the motor draws
+rather than the ripple peaks it charges at". That matters more than it sounds, because the two terms
+were just used to decide something. A device turns off carrying `i + delta/2` and turns on carrying
+`i - delta/2`, where `delta` is the period's own peak-to-peak ripple, so the pair averages to `|i|`
+only while the ripple is small against the current. At the light loads where the paragraph above says
+the crossing stays above 20 kHz, it is not small at all: the ripple here is 5 A peak to peak, and a
+0.2 A reference sits inside it.
+
+`switching_current_average` integrates the commutation current over the fundamental with that ripple
+in it, and `switching_loss` takes the result through `i_avg_a`. On this drive at 20 kHz:
+
+```bash
+python3 -c "from focsim import losses, motor; print(losses.switching_ripple_markdown(losses.switching_ripple_sweep(motor.get('5065-hub'))))"
+```
+```
+| Current (A rms) | Switching, mean current (W) | Switching, ripple peaks (W) | Ratio | Conduction (W) | Crossover (kHz) | With ripple peaks (kHz) | Dominates at 20 kHz |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0.2 | 0.0156 | 0.1139 | 7.32x | 0.0505 | 30.2 | 13.2 | ripple peaks only |
+| 0.5 | 0.0389 | 0.1228 | 3.16x | 0.0631 | 24.4 | 13.7 | ripple peaks only |
+| 1.0 | 0.0778 | 0.1448 | 1.86x | 0.1081 | 24.0 | 16.0 | ripple peaks only |
+| 5.0 | 0.3889 | 0.4118 | 1.06x | 1.5481 | 77.3 | 77.0 | neither |
+```
+
+The mean-current model understates the switching term by 7.3x at 0.2 A rms, 3.2x at 0.5 A and 1.9x at
+1 A, and by 6 percent at 5 A, where the current is finally large against its own ripple. The
+commutation current at 0.2 A is 1.32 A, not the 0.18 A the fundamental spends its time at, because
+the ripple is what the device is switching.
+
+That changes the answer to the question the section above asked. With the ripple peaks in, the
+switching term exceeds the conduction term at 20 kHz at 0.2, 0.5 and 1 A rms - the light-load region
+that the paragraph above said "does not exist on this motor" is there, and it is the mean-current
+model that made it disappear. The crossing falls from 30.2 to 13.2 kHz at 0.2 A, from 24.4 to 13.7 at
+0.5 A and from 24.0 to 16.0 at 1 A, and it is unmoved at 5 A (77.3 against 77.0 kHz), which is the
+control: where the load is large against the ripple the two models have to agree, and they do.
+
+So the honest version of the paragraph above is that the *conduction* term has had its ripple since
+the module was written and the *switching* term has not, and a conclusion drawn by comparing a
+ripple-corrected term with an uncorrected one is a conclusion about the model rather than about the
+drive. The defaults are unchanged - the mean-current term is still what every other table here uses,
+because it is what the published numbers were computed with - and the ripple-peak term is one
+argument away.
+
 ### The device at its own temperature
 
 Every number above is a room-temperature number, and a bridge that is losing 2.2 W is not at room
@@ -1703,7 +1748,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 278 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 309 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1907,7 +1952,11 @@ the whole trade: the estimator works, and what it needs is the device resistance
   It is left out of the default tables because the charge is an assumed 100 nC at 10 A, so what the
   table gives is the shape and the ratio, not a device's number. Gate drive and the switches'
   capacitance are still absent, and the switching term charges a
-  current at its mean over a period rather than at its ripple peaks. The switching term's missing
+  current at its mean over a period rather than at its ripple peaks, which the section above now
+  prices: at 0.2 A rms the commutation current is 1.32 A against the fundamental's 0.18 A, the term is
+  7.3x the mean-current estimate, and the light-load crossing the paragraph above put at 24 kHz is at
+  13.2 kHz once the ripple peaks are charged - so this drive is switching-dominated at idle after all,
+  and that verdict is a property of the model rather than of the bridge. The switching term's missing
   temperature is closed now (`e_tempco_per_k`, swept in the section above): at 0.5%/K through the
   worst 10 K/W path the junction settles half a kelvin higher, and at 1 A or through a 1 K/W path it
   does not move, so that omission is not what decides this drive's thermal answer. A first-order sense filter is in the model now (`sense_tau_s`), and it is the one

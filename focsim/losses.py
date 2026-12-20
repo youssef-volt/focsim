@@ -115,15 +115,42 @@ def switching_energy(vdc_v: float, i_a: float, e_ref_j: float = E_SW_REF_J,
 E_SW_TEMPCO_PER_K: float = 0.0
 
 
+def switching_current_average(motor, i_rms: float, fsw_hz: float, modulation: float = 0.85,
+                              steps: int = RIPPLE_STEPS) -> float:
+    """The current a commutation actually carries, averaged over the fundamental, ripple included.
+
+    The switching term has always been priced at ``(2/pi) i_peak``, the mean absolute value of the
+    fundamental, and the Limits say so: "the switching term still uses the current the motor draws
+    rather than the ripple peaks it charges at". A device turns off carrying ``i + delta/2`` and turns
+    on carrying ``i - delta/2``, where ``delta`` is the period's own peak-to-peak ripple, so the pair
+    averages to ``|i|`` only when the ripple is small against the current. At light load it is not:
+    the same ripple that keeps the conduction loss alive keeps the switching loss alive, and the
+    average is floored at ``delta/2`` rather than falling to zero.
+    """
+    i_peak = i_rms * math.sqrt(2.0)
+    vdc = motor["vdc_v"]
+    inside = (modulation * motor["vmax"]) ** 2 - (i_peak * motor["R"]) ** 2
+    e_phase_peak = math.sqrt(max(inside, 0.0))
+    total = 0.0
+    for k in range(steps):
+        theta = 2.0 * math.pi * (k + 0.5) / steps
+        duty = 0.5 + e_phase_peak * math.sin(theta) / vdc
+        delta = vdc * duty * (1.0 - duty) / (motor["L"] * fsw_hz)
+        i = i_peak * math.sin(theta)
+        total += 0.5 * (abs(i + 0.5 * delta) + abs(i - 0.5 * delta))
+    return total / steps
+
+
 def switching_loss(fsw_hz: float, vdc_v: float, i_peak_a: float, e_ref_j: float = E_SW_REF_J,
                    v_ref_v: float = V_REF_V, i_ref_a: float = I_REF_A, devices: int = 6,
-                   t_junction_c: float = T_REF_C, e_tempco_per_k: float = E_SW_TEMPCO_PER_K) -> float:
+                   t_junction_c: float = T_REF_C, e_tempco_per_k: float = E_SW_TEMPCO_PER_K,
+                   i_avg_a: float | None = None) -> float:
     """Bridge switching loss for a sinusoidal current, W.
 
     ``devices`` transitions per period - six for a three-phase bridge - and the current averaged over
     a period as ``(2/pi) i_peak``, which is what a sine spends its time at.
     """
-    i_avg = (2.0 / math.pi) * abs(i_peak_a)
+    i_avg = ((2.0 / math.pi) * abs(i_peak_a) if i_avg_a is None else abs(i_avg_a))
     e_ref = e_ref_j * (1.0 + e_tempco_per_k * (t_junction_c - T_REF_C))
     return devices * fsw_hz * switching_energy(vdc_v, i_avg, e_ref, v_ref_v, i_ref_a)
 
@@ -298,7 +325,7 @@ RIPPLE_REF_HZ: float = 20000.0
 
 def crossover_fsw(motor, i_rms: float, rds_on_ohm: float = RDS_ON_OHM,
                   e_ref_j: float = E_SW_REF_J, ripple: bool = True,
-                  t_junction_c: float = T_REF_C) -> float:
+                  t_junction_c: float = T_REF_C, switching_ripple: bool = False) -> float:
     """The switching frequency at which switching loss equals conduction loss, Hz.
 
     ``3 rds (i_rms^2 + var) = 6 fsw k vdc (2/pi) i_peak`` solved for ``fsw``: below it the bridge is
@@ -315,7 +342,9 @@ def crossover_fsw(motor, i_rms: float, rds_on_ohm: float = RDS_ON_OHM,
     def gap(f: float) -> float:
         cond = conduction_loss(i_rms, rds_hot,
                               ripple_var_a2=var_ref * (RIPPLE_REF_HZ / f) ** 2)
-        return cond - 6.0 * f * k * motor["vdc_v"] * (2.0 / math.pi) * i_peak
+        i_avg = ((2.0 / math.pi) * i_peak if not switching_ripple
+                 else switching_current_average(motor, i_rms, f))
+        return cond - 6.0 * f * k * motor["vdc_v"] * i_avg
 
     lo, hi = 1.0e2, 1.0e7
     if gap(lo) <= 0.0:
@@ -519,3 +548,54 @@ def temperature_markdown(rows) -> str:
             r["p_switching_w"], r["p_diode_w"], r["p_inverter_w"], 100.0 * r["efficiency"],
             r["crossover_hz"] / 1000.0))
     return "\n".join(lines)
+
+#: the currents the ripple-peak switching term is priced at, A rms. 0.2 A is where this drive's own
+#: 0.70 A peak-to-peak ripple is larger than the reference, which is the case the mean-current model
+#: cannot represent at all.
+SWITCH_RIPPLE_CURRENTS = (0.2, 0.5, 1.0, 5.0)
+
+
+def switching_ripple_sweep(motor, currents=SWITCH_RIPPLE_CURRENTS, fsw_hz: float = 20000.0,
+                           rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J) -> list[dict]:
+    """What the ripple peaks are worth to the switching term, and whether they move the verdict.
+
+    The Limits say the switching term uses "the current the motor draws rather than the ripple peaks
+    it charges at". This prices the difference at one frequency: the mean-current term, the same term
+    at the current the commutations actually carry, the ratio, and the conduction loss they are
+    compared against - because the question a designer asks is not the size of the term but which of
+    the two dominates at the frequency they chose.
+    """
+    rows = []
+    for i in currents:
+        d = drive(motor, i, fsw_hz, 0.0, rds_on_ohm, e_ref_j)
+        mean_sw = d["p_switching_w"]
+        i_avg = switching_current_average(motor, i, fsw_hz)
+        ripple_sw = switching_loss(fsw_hz, motor["vdc_v"], i * math.sqrt(2.0), e_ref_j,
+                                   i_avg_a=i_avg)
+        rows.append({"i_rms": i, "fsw_hz": fsw_hz,
+                     "switching_mean_w": mean_sw, "switching_ripple_w": ripple_sw,
+                     "ratio": ripple_sw / mean_sw if mean_sw else None,
+                     "i_avg_a": i_avg,
+                     "i_avg_fundamental_a": (2.0 / math.pi) * i * math.sqrt(2.0),
+                     "conduction_w": d["p_conduction_w"],
+                     "switching_dominates_mean": mean_sw > d["p_conduction_w"],
+                     "switching_dominates_ripple": ripple_sw > d["p_conduction_w"],
+                     "crossover_hz": crossover_fsw(motor, i, rds_on_ohm, e_ref_j),
+                     "crossover_ripple_hz": crossover_fsw(motor, i, rds_on_ohm, e_ref_j,
+                                                          switching_ripple=True)})
+    return rows
+
+
+def switching_ripple_markdown(rows) -> str:
+    out = ["| Current (A rms) | Switching, mean current (W) | Switching, ripple peaks (W) | Ratio | Conduction (W) | Crossover (kHz) | With ripple peaks (kHz) | Dominates at 20 kHz |",
+           "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"]
+    for r in rows:
+        dominates = ("both" if r["switching_dominates_mean"] and r["switching_dominates_ripple"]
+                     else "ripple peaks only" if r["switching_dominates_ripple"]
+                     else "neither")
+        out.append("| %.1f | %.4f | %.4f | %.2fx | %.4f | %.1f | %.1f | %s |" % (
+            r["i_rms"], r["switching_mean_w"], r["switching_ripple_w"], r["ratio"],
+            r["conduction_w"], r["crossover_hz"] / 1000.0, r["crossover_ripple_hz"] / 1000.0,
+            dominates))
+    return "\n".join(out)
+
