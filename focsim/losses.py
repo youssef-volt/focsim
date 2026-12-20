@@ -142,7 +142,8 @@ def diode_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vf_v: float = 0.
 def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0,
           rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J,
           vf_v: float = 0.7, modulation: float = 0.85, ripple: bool = True,
-          t_junction_c: float = T_REF_C, e_tempco_per_k: float = E_SW_TEMPCO_PER_K) -> dict:
+          t_junction_c: float = T_REF_C, e_tempco_per_k: float = E_SW_TEMPCO_PER_K,
+          q_rr_ref_c: float = 0.0) -> dict:
     """Every loss at one operating point, and the efficiency that comes out of them.
 
     ``i_rms`` is the phase current the motor draws, so the copper loss in the winding and the
@@ -174,7 +175,12 @@ def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0
     p_sw = switching_loss(fsw_hz, vdc, i_peak, e_ref_j, t_junction_c=t_junction_c,
                           e_tempco_per_k=e_tempco_per_k)
     p_diode = diode_loss(i_rms, fsw_hz, dead_time_s, vf_hot)
-    p_inv = p_cond + p_sw + p_diode
+    # zero by default: the body diode's stored charge is a device parameter nobody here measured, so
+    # every table in this package is the no-recovery case unless it is asked for. `rr_sweep` is what
+    # it is worth when it is.
+    p_recovery = (reverse_recovery_loss(i_rms, fsw_hz, dead_time_s, vdc, q_rr_ref_c)
+                  if q_rr_ref_c else 0.0)
+    p_inv = p_cond + p_sw + p_diode + p_recovery
     p_in = p_out + p_cu + p_inv
     return {"i_rms": i_rms, "i_peak_a": i_peak, "fsw_hz": fsw_hz, "dead_time_s": dead_time_s,
             "rds_on_ohm": rds_hot, "rds_on_cold_ohm": rds_on_ohm, "vf_v": vf_hot,
@@ -183,11 +189,107 @@ def drive(motor, i_rms: float, fsw_hz: float = 20000.0, dead_time_s: float = 0.0
             "p_out_w": p_out, "p_copper_w": p_cu, "p_conduction_w": p_cond,
             "p_conduction_mean_w": p_cond_dc, "ripple_var_a2": ripple_var,
             "ripple_share_pct": (100.0 * (p_cond - p_cond_dc) / p_cond_dc) if p_cond_dc else None,
-            "p_switching_w": p_sw, "p_diode_w": p_diode, "p_inverter_w": p_inv,
+            "p_switching_w": p_sw, "p_diode_w": p_diode, "p_recovery_w": p_recovery,
+            "p_inverter_w": p_inv,
             "p_in_w": p_in, "efficiency": p_out / p_in if p_in else None,
             "inverter_share_pct": 100.0 * p_inv / p_in if p_in else None,
             "conduction_share_pct": 100.0 * p_cond / p_inv if p_inv else None,
             "p_inverter_mean_w": p_cond_dc + p_sw + p_diode}
+
+
+#: reverse-recovery charge of one body diode at the reference current, C. An assumed device, like the
+#: on-resistance and the reference energy: 100 nC at 10 A is a plausible 30 V-class MOSFET body diode,
+#: and it is a parameter here rather than a number from a datasheet, because there is no datasheet.
+Q_RR_REF_C: float = 100.0e-9
+
+#: how long the diode has to carry current before its stored charge is all there, s. Reverse recovery
+#: is charge stored in the drift region while the junction is forward biased, and it saturates within
+#: a few hundred nanoseconds of conduction - which is why the dead interval, not the load, is what
+#: decides how much of it there is to remove.
+RR_FILL_S: float = 100.0e-9
+
+
+def reverse_recovery_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vdc_v: float,
+                          q_rr_ref_c: float = Q_RR_REF_C, i_ref_a: float = I_REF_A,
+                          fill_s: float = RR_FILL_S) -> float:
+    """What the body diode's stored charge costs, W, and why dead time is what creates it.
+
+    When the high-side device turns on it has to remove the charge the low-side body diode stored
+    while it was conducting, and that charge comes out at the bus voltage: ``Q_rr * vdc`` per event,
+    once per phase per period. The charge is proportional to the current the diode was carrying and
+    saturates with how long it carried it, ``Q_rr = q_ref (i / i_ref) (1 - exp(-t_cond / fill_s))``.
+
+    The coupling is the point. In a synchronous bridge the body diode only conducts during the dead
+    interval, so ``t_cond = 2 t_dead``: with no dead time there is no diode conduction and no
+    recovery at all, and a microsecond is already long enough to store the whole charge. So dead time
+    costs twice - the drop it puts in series, which `diode_loss` prices, and the charge it leaves
+    behind, which this does - and the second is the larger of the two at any real bus voltage.
+
+    The current is taken at its mean absolute value over the fundamental, ``(2/pi) i_peak``, the same
+    average the switching term uses, because the recovery happens at whichever current the phase is
+    carrying when the edge arrives.
+    """
+    if fsw_hz <= 0.0:
+        raise ValueError("the switching frequency must be positive")
+    i_avg = (2.0 / math.pi) * math.sqrt(2.0) * abs(i_rms)
+    t_cond = 2.0 * max(dead_time_s, 0.0)
+    fill = 1.0 - math.exp(-t_cond / fill_s) if fill_s > 0.0 else 1.0
+    q_rr = q_rr_ref_c * (i_avg / i_ref_a) * fill
+    return 3.0 * fsw_hz * q_rr * abs(vdc_v)
+
+
+def rr_sweep(motor, i_rms: float = 5.0, fsw_list=(10000.0, 20000.0, 40000.0),
+             dead_times=(0.0, 0.25e-6, 0.5e-6, 1.0e-6, 2.0e-6),
+             rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J) -> list[dict]:
+    """Reverse recovery against dead time and frequency, beside the bridge loss without it."""
+    rows = []
+    for f in fsw_list:
+        for t_d in dead_times:
+            base = drive(motor, i_rms, f, t_d, rds_on_ohm, e_ref_j)
+            p_rr = reverse_recovery_loss(i_rms, f, t_d, motor["vdc_v"])
+            rows.append({"fsw_hz": f, "dead_time_s": t_d, "p_recovery_w": p_rr,
+                         "p_bridge_w": base["p_inverter_w"],
+                         "p_bridge_with_w": base["p_inverter_w"] + p_rr,
+                         "recovery_share_pct": 100.0 * p_rr / (base["p_inverter_w"] + p_rr),
+                         "p_diode_w": base["p_diode_w"],
+                         "efficiency_with": base["p_out_w"] / (base["p_in_w"] + p_rr)})
+    return rows
+
+
+def rr_markdown(rows: list[dict]) -> str:
+    lines = ["| Switching (kHz) | Dead time (us) | Diode drop (W) | Recovery (W) | Bridge (W)"
+             " | Recovery share |",
+             "| ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        lines.append("| %.0f | %.2f | %.2f | %.2f | %.2f | %.1f%% |" % (
+            r["fsw_hz"] / 1e3, r["dead_time_s"] * 1e6, r["p_diode_w"], r["p_recovery_w"],
+            r["p_bridge_with_w"], r["recovery_share_pct"]))
+    zero = next(r for r in rows if r["dead_time_s"] == 0.0)
+    half = next(r for r in rows if abs(r["dead_time_s"] - 0.5e-6) < 1e-12)
+    one = next(r for r in rows if abs(r["dead_time_s"] - 1.0e-6) < 1e-12)
+    two = next(r for r in rows if abs(r["dead_time_s"] - 2.0e-6) < 1e-12)
+    lines.append("")
+    lines.append(textwrap.fill(
+        "At 20 kHz the dead interval's own drop costs %.2f W at 0.5 us and %.2f W at 1 us, and the "
+        "charge it leaves in the diode costs %.2f W at either. So the recovery is not the larger of "
+        "the two - it is %.0f%% of the drop at 1 us - and the reason is the shape rather than the "
+        "size: the charge is fully stored within half a microsecond, so extra dead time buys no more "
+        "of it (%.2f W at 2 us against %.2f W at 0.5), while the drop goes on being paid for every "
+        "microsecond of dead time there is (%.2f W against %.2f W). What the charge is worth is its "
+        "share of the bridge: %.1f%% at 20 kHz and %.1f%% at 40 kHz. At zero dead time it is nothing "
+        "at all, and that is the coupling this model was missing - in a synchronous bridge the body "
+        "diode only conducts while both devices are off, so the recovery is a cost of the dead time "
+        "and not of the load. The charge is assumed (100 nC at 10 A) and scales linearly with it, so "
+        "this column is a shape and a ratio, not a device's number."
+        % (half["p_diode_w"], one["p_diode_w"], one["p_recovery_w"],
+           100.0 * one["p_recovery_w"] / one["p_diode_w"] if one["p_diode_w"] else 0.0,
+           two["p_recovery_w"], half["p_recovery_w"], two["p_diode_w"], half["p_diode_w"],
+           next(r["recovery_share_pct"] for r in rows
+                if abs(r["fsw_hz"] - 20000.0) < 1.0 and abs(r["dead_time_s"] - 0.5e-6) < 1e-12),
+           next(r["recovery_share_pct"] for r in rows
+                if abs(r["fsw_hz"] - 40000.0) < 1.0 and abs(r["dead_time_s"] - 0.5e-6) < 1e-12)),
+        width=92))
+    return "\n".join(lines)
 
 
 #: the frequency the ripple variance is computed at; it scales as 1/fsw^2 from there

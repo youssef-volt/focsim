@@ -1703,7 +1703,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 238 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 264 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1719,6 +1719,55 @@ sensing figure reads `results/sensing.json`, which step 7 writes). The whole pip
 of seconds.
 
 Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parity check also needs node.
+
+### What the body diode's stored charge costs, and where it comes from
+
+The loss section ended by naming three things it did not have: gate drive, the diode's reverse
+recovery, and the switches' capacitance. Recovery is the one that turns out to be coupled to
+something already in the model, so it is worth its own table.
+
+```bash
+python3 -m focsim losses --rr
+```
+
+```
+| Switching (kHz) | Dead time (us) | Diode drop (W) | Recovery (W) | Bridge (W) | Recovery share |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 0.00 | 0.00 | 0.00 | 1.89 | 0.0% |
+| 10 | 0.25 | 0.07 | 0.06 | 2.03 | 3.2% |
+| 10 | 0.50 | 0.15 | 0.06 | 2.10 | 3.1% |
+| 10 | 1.00 | 0.30 | 0.06 | 2.25 | 2.9% |
+| 10 | 2.00 | 0.59 | 0.06 | 2.55 | 2.5% |
+| 20 | 0.00 | 0.00 | 0.00 | 1.94 | 0.0% |
+| 20 | 0.25 | 0.15 | 0.13 | 2.21 | 5.8% |
+| 20 | 0.50 | 0.30 | 0.13 | 2.36 | 5.5% |
+| 20 | 1.00 | 0.59 | 0.13 | 2.66 | 4.9% |
+| 20 | 2.00 | 1.19 | 0.13 | 3.25 | 4.0% |
+| 40 | 0.00 | 0.00 | 0.00 | 2.29 | 0.0% |
+| 40 | 0.25 | 0.30 | 0.26 | 2.84 | 9.1% |
+| 40 | 0.50 | 0.59 | 0.26 | 3.14 | 8.2% |
+| 40 | 1.00 | 1.19 | 0.26 | 3.74 | 6.9% |
+| 40 | 2.00 | 2.38 | 0.26 | 4.93 | 5.3% |
+```
+
+When the high-side device turns on it has to remove the charge the low-side body diode stored while
+it was conducting, and that charge comes out at the bus voltage. In a synchronous bridge the body
+diode only conducts while both devices are off, so the charge is set by the dead interval and not by
+the load: at zero dead time there is no diode conduction and no recovery at all, and a quarter of a
+microsecond is already long enough to store all of it. That is the coupling the model was missing,
+and it makes dead time cost twice - the drop it puts in series, which the loss section already
+prices, and the charge it leaves behind.
+
+The drop is the larger of the two and the recovery is the one that saturates. At 20 kHz a 0.5 us dead
+interval costs 0.30 W in diode drop and 0.13 W in recovery, and at 2 us it costs 1.19 W and still
+0.13 W. What the recovery is worth is its share of the bridge: 5.5% at 20 kHz and 8.2% at 40 kHz,
+where the drop's share falls because the frequency raises everything that is proportional to it.
+
+The charge itself is assumed, 100 nC at 10 A, and the loss scales linearly with it; it is not folded
+into the default loss tables, which remain the no-recovery case, because there is no datasheet here
+to take the number from. What the table gives is the shape and the ratio, and the one structural
+answer: a synchronous bridge's reverse recovery is a cost of its dead time, so the dead time and the
+recovery cannot be chosen independently.
 
 ## Limits
 
@@ -1767,7 +1816,14 @@ Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parit
   27 C through 1 K/W and 49 C through 10 K/W, so the 125 C column is a bound rather than a
   temperature this drive reaches. The resistance itself is assumed, like every other device
   parameter here, and there is no package model to derive it from. Gate drive, the diode's
-  reverse recovery and the switches' capacitance are still absent, and the switching term charges a
+  reverse recovery and the switches' capacitance are still absent - except that reverse recovery now
+  has a model of its own (`--rr`): it is a cost of the dead time, not of the load, because in a
+  synchronous bridge the body diode only conducts while both devices are off, so zero dead time means
+  no recovery at all and half a microsecond already stores all of the charge (0.13 W at 20 kHz, 5.5%
+  of the bridge, against 0.30 W of diode drop for the same interval, and 0.26 W and 8.2% at 40 kHz).
+  It is left out of the default tables because the charge is an assumed 100 nC at 10 A, so what the
+  table gives is the shape and the ratio, not a device's number. Gate drive and the switches'
+  capacitance are still absent, and the switching term charges a
   current at its mean over a period rather than at its ripple peaks. The switching term's missing
   temperature is closed now (`e_tempco_per_k`, swept in the section above): at 0.5%/K through the
   worst 10 K/W path the junction settles half a kelvin higher, and at 1 A or through a 1 K/W path it

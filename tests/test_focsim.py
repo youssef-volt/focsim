@@ -1278,6 +1278,40 @@ check("the README quotes the whole switching tempco table",
       all(line in _readme_tc for line in
           _losses.bridge_thermal_tempco_markdown(_tc).splitlines()))
 
+# --- reverse recovery, and the dead time that creates it ------------------------
+
+check("no dead time, no body-diode conduction, no recovery",
+      _losses.reverse_recovery_loss(5.0, 20000.0, 0.0, 48.0) == 0.0)
+check("a dead interval creates one",
+      _losses.reverse_recovery_loss(5.0, 20000.0, 0.5e-6, 48.0) > 0.0)
+
+_rr_short = _losses.reverse_recovery_loss(5.0, 20000.0, 0.5e-6, 48.0)
+_rr_long = _losses.reverse_recovery_loss(5.0, 20000.0, 2.0e-6, 48.0)
+check("the charge saturates: 2 us of dead time stores no more than 0.5 us",
+      abs(_rr_long - _rr_short) / _rr_short < 0.01, "%.6g vs %.6g" % (_rr_short, _rr_long))
+check("the diode drop does not saturate: 2 us costs 4x 0.5 us",
+      abs(_losses.diode_loss(5.0, 20000.0, 2.0e-6)
+          - 4.0 * _losses.diode_loss(5.0, 20000.0, 0.5e-6)) < 1e-12)
+
+_rr_20 = _losses.reverse_recovery_loss(5.0, 20000.0, 1e-6, 48.0)
+check("recovery is linear in frequency",
+      abs(_losses.reverse_recovery_loss(5.0, 40000.0, 1e-6, 48.0) - 2.0 * _rr_20) < 1e-12)
+check("recovery is linear in bus voltage",
+      abs(_losses.reverse_recovery_loss(5.0, 20000.0, 1e-6, 96.0) - 2.0 * _rr_20) < 1e-12)
+
+_d_plain = _losses.drive(_mo, 5.0, 20000.0, 0.5e-6)
+_d_rr = _losses.drive(_mo, 5.0, 20000.0, 0.5e-6, q_rr_ref_c=_losses.Q_RR_REF_C)
+check("the default loss tables are the no-recovery case", _d_plain["p_recovery_w"] == 0.0)
+check("asking for it adds a positive term to the bridge",
+      _d_rr["p_recovery_w"] > 0.0 and _d_rr["p_inverter_w"] > _d_plain["p_inverter_w"],
+      "%.3f W" % _d_rr["p_recovery_w"])
+
+_rr_rows = [line for line in _losses.rr_markdown(
+    _losses.rr_sweep(_mo)).splitlines() if line.startswith("|")]
+check("the recovery table has 15 data rows and two headers", len(_rr_rows) == 17, str(len(_rr_rows)))
+for _line in _rr_rows:
+    check("the recovery table row is in the README", _line in _readme, _line)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

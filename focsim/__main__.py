@@ -709,6 +709,9 @@ def cmd_losses(args):
     print(losses.temperature_markdown(rep["temperature"]))
     print()
     print(losses.bridge_thermal_markdown(rep["bridge_thermal"]))
+    if getattr(args, "rr", False):
+        print("")
+        print(losses.rr_markdown(losses.rr_sweep(args.motor, args.current)))
     print("")
     at20 = next(r for r in rep["rows"] if abs(r["fsw_hz"] - 20000.0) < 1.0)
     print(textwrap.fill(
@@ -911,6 +914,9 @@ def build_parser():
     lo.add_argument("--motor", default="5065-hub")
     lo.add_argument("--current", type=float, default=5.0)
     lo.add_argument("--dead-time", type=float, default=0.5e-6)
+    lo.add_argument("--rr", action="store_true",
+                    help="add the reverse-recovery table: what the body diode's stored charge costs "
+                         "against dead time, which is the thing that creates it")
     lo.add_argument("--out", default="results")
     lo.add_argument("--json", action="store_true")
     lo.set_defaults(func=cmd_losses)
