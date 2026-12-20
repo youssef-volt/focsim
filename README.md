@@ -1703,7 +1703,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 264 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 278 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1768,6 +1768,40 @@ into the default loss tables, which remain the no-recovery case, because there i
 to take the number from. What the table gives is the shape and the ratio, and the one structural
 answer: a synchronous bridge's reverse recovery is a cost of its dead time, so the dead time and the
 recovery cannot be chosen independently.
+
+### What a hot winding costs in speed range
+
+The adapt section prices one consequence of "no temperature in the dq model": a hot winding makes the
+integral 39% slow if the gains were designed cold. That is a tuning consequence. The other one is not
+about tuning at all - the same bus has to push more volts through more resistance to hold the same
+current, so the speed at which the drive runs out of voltage comes down. `coupling.max_electrical_hz`
+is exactly that speed, so this is the same solve with R moved.
+
+```bash
+python3 -c "from focsim import coupling; print(coupling.hot_winding_markdown(coupling.hot_winding_case()))"
+```
+```
+| motor | winding temperature | resistance | top electrical frequency at 5 A | against cold |
+| --- | ---: | ---: | ---: | ---: |
+| 5065-hub | 20 C | 50.0 mOhm | 1264 Hz | 0.0% |
+| 5065-hub | 60 C | 57.9 mOhm | 1262 Hz | 0.1% |
+| 5065-hub | 100 C | 65.7 mOhm | 1261 Hz | 0.3% |
+| 5065-hub | 140 C | 73.6 mOhm | 1259 Hz | 0.4% |
+| 2207-drone | 20 C | 120.0 mOhm | 1367 Hz | 0.0% |
+| 2207-drone | 60 C | 138.9 mOhm | 1353 Hz | 1.0% |
+| 2207-drone | 100 C | 157.7 mOhm | 1339 Hz | 2.1% |
+| 2207-drone | 140 C | 176.6 mOhm | 1325 Hz | 3.1% |
+```
+
+A winding at 140 C has 47% more resistance than at 20 C. On the drone motor the frequency at which
+the drive can still hold 5 A falls 3.1%, from 1367 Hz to 1325 Hz, and the 5065 loses 0.4% over the
+same range. That is a speed range rather than a tuning number: the current loop is fine at every one
+of these temperatures, it simply runs out of volts sooner.
+
+So the missing temperature costs a drive two different things, and only one of them was priced. The
+second is the smaller of the two at these currents and the one a car notices. The temperature is an
+input here as it is everywhere in this package - what the winding actually reaches in a run is the
+`winding` module's job, and nothing couples the two.
 
 ## Limits
 

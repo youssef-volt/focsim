@@ -28,7 +28,7 @@ import textwrap
 
 import numpy as np
 
-from . import loops, metrics
+from . import loops, metrics, motor as motor_mod
 
 
 def steady_state_d_current(motor, iq, we_rad_s):
@@ -148,6 +148,72 @@ def max_electrical_hz(motor, iq_ref=5.0, vmax=None):
 
 #: how far off a reference still counts as holding it, A
 HOLD_TOL_A = 0.5
+
+
+#: how copper's resistance rises with temperature, per kelvin from 20 C. A handbook number, and the
+#: same one the adapt section uses: 0.393%/K.
+ALPHA_COPPER_PER_K = 0.00393
+
+
+def resistance_at(r20_ohm: float, temp_c: float, alpha_per_k: float = ALPHA_COPPER_PER_K) -> float:
+    """Winding resistance at a temperature, Ohm."""
+    return r20_ohm * (1.0 + alpha_per_k * (temp_c - 20.0))
+
+
+def hot_winding_case(temps_c=(20.0, 60.0, 100.0, 140.0), motors=("5065-hub", "2207-drone"),
+                     iq_ref=5.0, alpha_per_k=ALPHA_COPPER_PER_K):
+    """What a hot winding costs in speed range, at the bus voltage the drive actually has.
+
+    The Limits say the dq model has no temperature in it, and the adapt section prices what a hot
+    winding does to the *loop*: the integral is 39% slow on a winding at 120 C if the gains were
+    designed cold. That is one consequence. The other is not about tuning at all: the same bus has to
+    push more volts through more resistance to hold the same current, so the speed at which the drive
+    runs out of voltage comes down. `max_electrical_hz` is exactly that speed, so this is the same
+    solve with R moved.
+
+    The temperature is an input, as it is everywhere in this package: what the winding reaches in a
+    run is `winding`'s job, and nothing here couples the two.
+    """
+    rows = []
+    for name in motors:
+        m = motor_mod.get(name)
+        base = None
+        for t in temps_c:
+            hot = dict(m)
+            hot["R"] = resistance_at(m["R"], t, alpha_per_k)
+            f = max_electrical_hz(hot, iq_ref)
+            if base is None:
+                base = f
+            rows.append({"motor": name, "temp_c": t, "r_ohm": hot["R"],
+                         "max_electrical_hz": f,
+                         "lost_pct": 100.0 * (1.0 - f / base),
+                         "max_mechanical_rpm": f * 60.0 / m.get("pole_pairs", 7)})
+    return rows
+
+
+def hot_winding_markdown(rows):
+    lines = ["| motor | winding temperature | resistance | top electrical frequency at %.0f A |"
+             " against cold |" % 5.0, "| --- | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        lines.append("| %s | %.0f C | %.1f mOhm | %.0f Hz | %.1f%% |" % (
+            r["motor"], r["temp_c"], 1000.0 * r["r_ohm"], r["max_electrical_hz"], r["lost_pct"]))
+    lines.append("")
+    worst = max(rows, key=lambda r: r["lost_pct"])
+    same = [r for r in rows if r["motor"] == worst["motor"]]
+    cold = same[0]
+    lines.append(textwrap.fill(
+        "A winding at %.0f C has %.0f%% more resistance than the same winding at 20 C, and the bus "
+        "has to push the extra through it: on the %s the frequency at which the drive can still hold "
+        "5 A falls %.1f%%, from %.0f Hz cold to %.0f Hz, and the other motor in the table loses "
+        "%.1f%% over the same range. That is a speed range, not a tuning number - the current loop is "
+        "fine at every one of these temperatures, it simply runs out of volts sooner. So 'no "
+        "temperature in the dq model' costs a drive two different things, and the loop section above "
+        "prices only one of them: the integral that goes slow, and this, the speed range that goes "
+        "missing. The second is the smaller of the two at these currents and the one a car notices."
+        % (worst["temp_c"], 100.0 * (worst["r_ohm"] / cold["r_ohm"] - 1.0), worst["motor"],
+           worst["lost_pct"], cold["max_electrical_hz"], worst["max_electrical_hz"],
+           max(r["lost_pct"] for r in rows if r["motor"] != worst["motor"])), width=92))
+    return "\n".join(lines)
 
 
 def hold_reference(motor, id_refs=(0.0, -4.45, -8.66), bandwidth_hz=1000.0, iq_ref=5.0,

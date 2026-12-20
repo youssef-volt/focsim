@@ -1312,6 +1312,29 @@ check("the recovery table has 15 data rows and two headers", len(_rr_rows) == 17
 for _line in _rr_rows:
     check("the recovery table row is in the README", _line in _readme, _line)
 
+# --- a hot winding, and the speed range it costs ---------------------------------------
+
+_coupling = coupling
+_hot = _coupling.hot_winding_case()
+check("resistance rises 0.393%/K from 20 C",
+      abs(_coupling.resistance_at(0.1, 120.0) - 0.1 * (1.0 + 0.00393 * 100.0)) < 1e-12)
+check("a hot winding lowers the frequency the bus can hold, on every motor",
+      all(all(b["max_electrical_hz"] < a["max_electrical_hz"]
+              for a, b in zip([r for r in _hot if r["motor"] == m],
+                              [r for r in _hot if r["motor"] == m][1:]))
+          for m in {r["motor"] for r in _hot}), _hot[:2])
+_by_motor = {}
+for _r in _hot:
+    _by_motor.setdefault(_r["motor"], []).append(_r)
+check("every motor loses speed range monotonically with temperature",
+      all(all(b["lost_pct"] > a["lost_pct"] for a, b in zip(v, v[1:])) for v in _by_motor.values()),
+      _by_motor)
+check("the loss is a few percent and not nothing",
+      1.0 < max(r["lost_pct"] for r in _hot) < 10.0, max(r["lost_pct"] for r in _hot))
+for _line in _coupling.hot_winding_markdown(_hot).splitlines():
+    if _line.startswith("|"):
+        check("the hot-winding table row is in the README", _line in _readme, _line)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
