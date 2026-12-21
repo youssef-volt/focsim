@@ -1748,7 +1748,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 309 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 351 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1897,6 +1897,79 @@ At a shunt noise of 20 mA - a tenth of a percent of this motor's rated current -
 to a quarter of a kelvin; at 0.5 A, ten percent, it is good to five and biased high by six. That is
 the whole trade: the estimator works, and what it needs is the device resistance, not a quieter shunt.
 
+## The switches' capacitance, which is the loss with no current in it
+
+The Limits say the switches' capacitance is absent. It is the one term in a bridge with no current in
+it at all: every device's `C_oss` is charged to the bus and discharged once per period, and
+`0.5 C vdc^2` is dissipated in the channel of whichever device turns on, so a three-phase bridge
+loses `3 C vdc^2 f`. That is why a drive's efficiency peaks at some current and falls on both sides
+of it, and why no control can improve the light-load end of the table above.
+
+```bash
+python3 -m focsim losses --coss
+```
+```
+| Current (A rms) | Conduction at 20 kHz (W) | Switching at 20 kHz (W) | Crossover (kHz) | Which dominates at 20 kHz |
+| ---: | ---: | ---: | ---: | :--- |
+| 0.5 | 0.063 | 0.039 | 24 | conduction |
+| 1.0 | 0.108 | 0.078 | 24 | conduction |
+| 2.0 | 0.288 | 0.156 | 33 | conduction |
+| 5.0 | 1.548 | 0.389 | 77 | conduction |
+| 10.0 | 6.048 | 0.778 | 154 | conduction |
+
+| Junction (C) | Rds(on) (mOhm) | Diode drop (V) | Conduction (W) | Switching (W) | Diode (W) | Bridge (W) | Efficiency | Crossing (kHz) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 20.0 | 0.700 | 1.55 | 0.39 | 0.297 | 2.23 | 97.66% | 77.3 |
+| 75 | 24.0 | 0.600 | 1.86 | 0.39 | 0.255 | 2.50 | 97.56% | 92.7 |
+| 125 | 28.0 | 0.500 | 2.17 | 0.39 | 0.212 | 2.77 | 97.46% | 108.1 |
+
+| bridge Rth | junction temperature | inverter loss | rise over 25 C |
+| ---: | ---: | ---: | ---: |
+| 1 K/W | 27.2 C | 2.246 W | +0.5% |
+| 2 K/W | 29.5 C | 2.258 W | +1.1% |
+| 5 K/W | 36.5 C | 2.295 W | +2.7% |
+| 10 K/W | 48.6 C | 2.360 W | +5.6% |
+
+| Current (A rms) | Switching (kHz) | C_oss (nF) | Coss loss (W) | Bridge with it (W) | Share |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.2 | 20 | 0.5 | 0.069 | 0.15 | 47.0% |
+| 0.2 | 20 | 1.0 | 0.138 | 0.22 | 64.0% |
+| 0.2 | 20 | 2.0 | 0.276 | 0.35 | 78.0% |
+| 0.2 | 20 | 5.0 | 0.691 | 0.77 | 89.9% |
+| 0.2 | 40 | 0.5 | 0.138 | 0.21 | 66.6% |
+| 0.2 | 40 | 1.0 | 0.276 | 0.35 | 80.0% |
+| 0.2 | 40 | 2.0 | 0.553 | 0.62 | 88.9% |
+| 0.2 | 40 | 5.0 | 1.382 | 1.45 | 95.2% |
+| 0.2 | 100 | 0.5 | 0.346 | 0.49 | 70.9% |
+| 0.2 | 100 | 1.0 | 0.691 | 0.83 | 83.0% |
+| 0.2 | 100 | 2.0 | 1.382 | 1.52 | 90.7% |
+| 0.2 | 100 | 5.0 | 3.456 | 3.60 | 96.1% |
+| 1.0 | 20 | 0.5 | 0.069 | 0.31 | 22.0% |
+| 1.0 | 20 | 1.0 | 0.138 | 0.38 | 36.0% |
+| 1.0 | 20 | 2.0 | 0.276 | 0.52 | 53.0% |
+| 1.0 | 20 | 5.0 | 0.691 | 0.94 | 73.8% |
+| 1.0 | 40 | 0.5 | 0.138 | 0.48 | 28.5% |
+| 1.0 | 40 | 1.0 | 0.276 | 0.62 | 44.4% |
+| 1.0 | 40 | 2.0 | 0.553 | 0.90 | 61.5% |
+| 1.0 | 40 | 5.0 | 1.382 | 1.73 | 80.0% |
+| 1.0 | 100 | 0.5 | 0.346 | 1.09 | 31.6% |
+| 1.0 | 100 | 1.0 | 0.691 | 1.44 | 48.0% |
+| 1.0 | 100 | 2.0 | 1.382 | 2.13 | 64.9% |
+| 1.0 | 100 | 5.0 | 3.456 | 4.20 | 82.2% |
+| 5.0 | 20 | 0.5 | 0.069 | 2.30 | 3.0% |
+| 5.0 | 20 | 1.0 | 0.138 | 2.37 | 5.8% |
+| 5.0 | 20 | 2.0 | 0.276 | 2.51 | 11.0% |
+| 5.0 | 20 | 5.0 | 0.691 | 2.93 | 23.6% |
+| 5.0 | 40 | 0.5 | 0.138 | 3.02 | 4.6% |
+| 5.0 | 40 | 1.0 | 0.276 | 3.16 | 8.7% |
+| 5.0 | 40 | 2.0 | 0.553 | 3.44 | 16.1% |
+| 5.0 | 40 | 5.0 | 1.382 | 4.27 | 32.4% |
+| 5.0 | 100 | 0.5 | 0.346 | 5.28 | 6.5% |
+| 5.0 | 100 | 1.0 | 0.691 | 5.62 | 12.3% |
+| 5.0 | 100 | 2.0 | 1.382 | 6.31 | 21.9% |
+| 5.0 | 100 | 5.0 | 3.456 | 8.39 | 41.2% |
+```
+
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
@@ -1950,8 +2023,11 @@ the whole trade: the estimator works, and what it needs is the device resistance
   no recovery at all and half a microsecond already stores all of the charge (0.13 W at 20 kHz, 5.5%
   of the bridge, against 0.30 W of diode drop for the same interval, and 0.26 W and 8.2% at 40 kHz).
   It is left out of the default tables because the charge is an assumed 100 nC at 10 A, so what the
-  table gives is the shape and the ratio, not a device's number. Gate drive and the switches'
-  capacitance are still absent, and the switching term charges a
+  table gives is the shape and the ratio, not a device's number. Gate drive is still absent. The
+  switches' capacitance has a model of its own now (`losses.coss_loss`, the section below):
+  `3 C vdc^2 f`, with no current in it at all - 0.138 W at 1 nF and 20 kHz, which is 64% of the
+  bridge at 0.2 A rms and 5.8% of it at 5 A, so the light-load end of the loss table is a floor no
+  control can move. The switching term charges a
   current at its mean over a period rather than at its ripple peaks, which the section above now
   prices: at 0.2 A rms the commutation current is 1.32 A against the fundamental's 0.18 A, the term is
   7.3x the mean-current estimate, and the light-load crossing the paragraph above put at 24 kHz is at

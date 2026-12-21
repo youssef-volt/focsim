@@ -712,6 +712,9 @@ def cmd_losses(args):
     if getattr(args, "rr", False):
         print("")
         print(losses.rr_markdown(losses.rr_sweep(args.motor, args.current)))
+    if getattr(args, "coss", False):
+        print("")
+        print(losses.coss_markdown(losses.coss_sweep(motor_mod.get(args.motor))))
     print("")
     at20 = next(r for r in rep["rows"] if abs(r["fsw_hz"] - 20000.0) < 1.0)
     print(textwrap.fill(
@@ -926,6 +929,8 @@ def build_parser():
     lo.add_argument("--rr", action="store_true",
                     help="add the reverse-recovery table: what the body diode's stored charge costs "
                          "against dead time, which is the thing that creates it")
+    lo.add_argument("--coss", action="store_true",
+                    help="add the switches' output-capacitance table: the loss with no current in it")
     lo.add_argument("--out", default="results")
     lo.add_argument("--json", action="store_true")
     lo.set_defaults(func=cmd_losses)

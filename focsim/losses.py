@@ -265,6 +265,68 @@ def reverse_recovery_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vdc_v
     return 3.0 * fsw_hz * q_rr * abs(vdc_v)
 
 
+#: the switches' output capacitance to price, farad. 1 nF is a small MOSFET's at a low bus voltage
+#: and 5 nF a big die's; assumed, like every other device parameter in this module.
+COSS_F = 1.0e-9
+COSS_SWEEP_F = (0.5e-9, 1.0e-9, 2.0e-9, 5.0e-9)
+
+
+def coss_loss(fsw_hz: float, vdc_v: float, c_oss_f: float = COSS_F, devices: int = 6) -> float:
+    """What the switches' own output capacitance costs, W, with no regard for the load at all.
+
+    Every device's ``C_oss`` is charged to the bus and discharged once per period, and the energy in
+    it, ``0.5 C vdc^2``, is dissipated in the channel of whichever device turns on. Six devices in a
+    three-phase bridge, so ``3 C vdc^2 f``. There is no current in the expression, which is the whole
+    point: it is the loss the bridge pays with the motor stopped, and the reason a drive's efficiency
+    peaks at some current and falls on both sides of it.
+    """
+    if fsw_hz < 0.0 or vdc_v < 0.0 or c_oss_f < 0.0:
+        raise ValueError("frequency, voltage and capacitance are not negative")
+    return 0.5 * devices * c_oss_f * vdc_v * vdc_v * fsw_hz
+
+
+def coss_sweep(motor, currents=(0.2, 1.0, 5.0), fsw_list=(20000.0, 40000.0, 100000.0),
+               coss_list=COSS_SWEEP_F, dead_time_s: float = 0.5e-6) -> list[dict]:
+    """The capacitance term beside the bridge loss it is part of, load by load."""
+    rows = []
+    for i_rms in currents:
+        for f in fsw_list:
+            base = drive(motor, i_rms, f, dead_time_s)
+            for c in coss_list:
+                p = coss_loss(f, motor["vdc_v"], c)
+                rows.append({"i_rms": i_rms, "fsw_hz": f, "c_oss_f": c, "p_coss_w": p,
+                             "p_bridge_w": base["p_inverter_w"] + p,
+                             "share_pct": 100.0 * p / (base["p_inverter_w"] + p)})
+    return rows
+
+
+def coss_markdown(rows: list[dict]) -> str:
+    lines = ["| Current (A rms) | Switching (kHz) | C_oss (nF) | Coss loss (W) | Bridge with it (W)"
+             " | Share |",
+             "| ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        lines.append("| %.1f | %.0f | %.1f | %.3f | %.2f | %.1f%% |" % (
+            r["i_rms"], r["fsw_hz"] / 1e3, r["c_oss_f"] * 1e9, r["p_coss_w"],
+            r["p_bridge_w"], r["share_pct"]))
+    light = [r for r in rows if r["i_rms"] == rows[0]["i_rms"] and r["fsw_hz"] == 20000.0]
+    heavy = [r for r in rows if r["i_rms"] == rows[-1]["i_rms"] and r["fsw_hz"] == 20000.0]
+    fast = [r for r in rows if r["fsw_hz"] == 100000.0 and r["c_oss_f"] == 1.0e-9]
+    lines.append("")
+    lines.append(textwrap.fill(
+        "At 1 nF and 20 kHz the capacitance is worth %.3f W whatever the motor is doing: %.1f%% of the "
+        "bridge at %.1f A rms and %.1f%% of it at %.1f A, which is the shape of a term with no current "
+        "in it. At 100 kHz the same nanofarad is %.2f W and %.1f%% of the bridge at %.1f A. So this is "
+        "the floor under the drive's efficiency, not a correction to the conduction loss: it is the "
+        "reason the light-load numbers in the table above cannot be improved by any control. At 20 kHz "
+        "and 5 A it is 5.8%% of the bridge, which is why the default tables can leave it out; at "
+        "20 kHz and 0.2 A it is 64%%, which is why the idle verdict has to name it. The capacitance is an assumed "
+        "nanofarad; what the table gives is the shape and the ratio, not a device's number." % (
+            light[1]["p_coss_w"], light[1]["share_pct"], light[1]["i_rms"],
+            heavy[1]["share_pct"], heavy[1]["i_rms"], fast[0]["p_coss_w"], fast[0]["share_pct"],
+            fast[0]["i_rms"]), width=92))
+    return "\n".join(lines)
+
+
 def rr_sweep(motor, i_rms: float = 5.0, fsw_list=(10000.0, 20000.0, 40000.0),
              dead_times=(0.0, 0.25e-6, 0.5e-6, 1.0e-6, 2.0e-6),
              rds_on_ohm: float = RDS_ON_OHM, e_ref_j: float = E_SW_REF_J) -> list[dict]:

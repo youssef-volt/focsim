@@ -1385,6 +1385,25 @@ for _line in _lo.switching_ripple_markdown(_sw_rip).splitlines():
 # the count guard belongs at the end: where it sat, it compared the README with the checks that ran
 # before it, so every check added after it - including this section's - was invisible to it and the
 # stated count had drifted from 298 to 310.
+
+# --- the switches' output capacitance: the loss with no current in it ------------------------
+_coss = _lo.coss_sweep(motor_mod.get("5065-hub"))
+_coss_20k = [r for r in _coss if r["fsw_hz"] == 20000.0 and r["c_oss_f"] == 1.0e-9]
+check("the capacitance loss is 3 C vdc^2 f, with no current anywhere in it",
+      abs(_lo.coss_loss(20000.0, 16.0, 1.0e-9) - 3.0 * 1.0e-9 * 16.0 ** 2 * 20000.0) < 1e-15,
+      _lo.coss_loss(20000.0, 16.0, 1.0e-9))
+check("it does not move with the load, which is the whole point",
+      len({round(r["p_coss_w"], 12) for r in _coss if r["fsw_hz"] == 20000.0
+           and r["c_oss_f"] == 1.0e-9}) == 1)
+check("its share of the bridge falls as the current rises: 64% at 0.2 A against 5.8% at 5 A",
+      abs(_coss_20k[0]["share_pct"] - 64.0) < 1.0 and abs(_coss_20k[-1]["share_pct"] - 5.8) < 0.5,
+      [r["share_pct"] for r in _coss_20k])
+check("and it goes as the frequency, so 100 kHz is five times the 20 kHz loss",
+      abs(_lo.coss_loss(100000.0, 16.0, 1.0e-9) / _lo.coss_loss(20000.0, 16.0, 1.0e-9) - 5.0) < 1e-12)
+for _line in _lo.coss_markdown(_coss).splitlines():
+    if _line.startswith("|"):
+        check("the README quotes the capacitance table", _line in _readme, _line)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
