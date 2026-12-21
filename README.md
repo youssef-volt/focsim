@@ -1756,7 +1756,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 376 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 385 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1855,6 +1855,34 @@ So the missing temperature costs a drive two different things, and only one of t
 second is the smaller of the two at these currents and the one a car notices. The temperature is an
 input here as it is everywhere in this package - what the winding actually reaches in a run is the
 `winding` module's job, and nothing couples the two.
+
+## And as a gain, which it turns out to be better at
+
+The limit half is priced above and the Limits say nothing feeds the estimate back into a gain. This is
+that half, and it inherits the estimate's error in a different way: the drive believes a temperature,
+designs `Ki = R(T_believed) wc` from it, and the plant it is plugged into has `R(T_true)`, so the loop
+gain is off by the ratio of the two resistances - which is copper's own coefficient times the bias.
+
+```bash
+python3 -c "from focsim import adapt, motor; print(adapt.adapt_from_estimate_markdown(adapt.adapt_from_estimate(motor.get('5065-hub'))))"
+```
+```
+<!-- adapt-gain:start -->
+| what the estimate is wrong by | believed winding | Ki against the true design | rise | overshoot | settling |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| +0.0 K | 100.0 C | 1.000 | 0.200 ms | 8.1% | 0.750 ms |
+| -5.1 K | 94.9 C | 0.985 | 0.200 ms | 7.9% | 0.700 ms |
+| +5.1 K | 105.1 C | 1.015 | 0.200 ms | 8.3% | 0.750 ms |
+<!-- adapt-gain:end -->
+```
+
+The estimate's own 5.1 K per milliohm is 1.5% of the integral gain and nothing at all in the step: the
+rise is 0.200 ms in every row, the overshoot moves by four tenths of a point and the settling by
+0.05 ms. So the gain half is insensitive to the error that made the limit half marginal, which is worth
+knowing before deciding how good an estimator to build - the answer is that a gain schedule does not
+need a good one and a hold-time limit does. The schedule itself is worth having: the cold gains settle
+this winding in 1.25 ms against 0.75 ms for the ones designed at the temperature it is at, and that is
+the 40% the `adapt --hot` section already prices from the other direction.
 
 ## What that estimate is worth as a limit
 
@@ -2175,8 +2203,10 @@ of it was not in the tool.
   milliohm of unmodelled series resistance, which is what decides whether it is a thermometer or a
   guess. The limit half is closed now (`headroom`, the section above): a steady-state
   limit needs no estimate, but a hold time does, and the estimate's 5.1 K per milliohm is 12 s of a
-  112.5 s hold at 5 A on the small servo, in the direction that overruns the rating. Nothing yet feeds
-  it back into a gain. `winding` computes the temperature a held current
+  112.5 s hold at 5 A on the small servo, in the direction that overruns the rating. The gain half is priced too
+  (the section above): a schedule designed from the estimate holds the loop to 1.5% of the integral
+  gain at the estimate's own 5.1 K of error, and settles the winding in 0.75 ms against 1.25 ms for
+  the cold gains - so the gain half does not need a good estimate and the limit half does. `winding` computes the temperature a held current
   produces and how long it takes to get there, from a lumped model with assumed thermal resistance and
   capacity - no airflow, no iron loss, no hot spot inside the slot, no cooling curve after the current
   stops - and it estimates the temperature of a duty, not of the running drive: nothing here fits a

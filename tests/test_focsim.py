@@ -1441,6 +1441,23 @@ for _line in thermal_estimate.headroom_markdown(_hr).splitlines():
     if _line.startswith("|"):
         check("the README quotes the headroom table", _line in _readme, _line)
 
+_ag = adapt.adapt_from_estimate(motor_mod.get("5065-hub"))
+check("an estimate that is right designs exactly the gains the true temperature does",
+      abs([r for r in _ag["rows"] if r["bias_k"] == 0.0][0]["ki_ratio_to_truth"] - 1.0) < 1e-12)
+check("a bias moves the integral gain by copper's own coefficient times the bias, and nothing else",
+      abs([r for r in _ag["rows"] if r["bias_k"] == 5.1][0]["ki_ratio_to_truth"]
+          - (1.0 + adapt.ALPHA_COPPER * 5.1 / (1.0 + adapt.ALPHA_COPPER * 80.0))) < 2e-3,
+      [r["ki_ratio_to_truth"] for r in _ag["rows"]])
+check("and the step does not notice: the rise is the same in every row and the settling moves by under a tenth of a millisecond",
+      len({round(r["rise_s"], 9) for r in _ag["rows"]}) == 1
+      and max(r["settling_s"] for r in _ag["rows"]) - min(r["settling_s"] for r in _ag["rows"]) < 1e-4,
+      _ag["rows"])
+check("the schedule is worth having: it settles the hot winding faster than the cold gains do",
+      max(r["settling_s"] for r in _ag["rows"]) < _ag["cold"]["settling_s"], _ag["cold"])
+for _line in adapt.adapt_from_estimate_markdown(_ag).splitlines():
+    if _line.startswith("|"):
+        check("the README quotes the gain-schedule table", _line in _readme, _line)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,

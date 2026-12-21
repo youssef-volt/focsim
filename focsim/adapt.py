@@ -143,6 +143,56 @@ def hot_sweep(motor, temps=TEMPS, bandwidth_hz=700.0, i_ref=5.0, wm=0.0, t_end=0
     return {"design_hz": bandwidth_hz, "i_ref": i_ref, "alpha": ALPHA_COPPER, "rows": rows}
 
 
+def adapt_from_estimate(motor, t_true_c=100.0, biases_k=(0.0, -5.1, 5.1), bandwidth_hz=700.0,
+                        i_ref=5.0, wm=0.0, t_end=0.006, fsw=20000.0):
+    """The gains the drive designs from its own estimate, run on the winding it actually has.
+
+    The Limits say nothing feeds the estimate back into a gain, and the limit half is priced. This is
+    the gain half, and it inherits the estimate's error: the drive believes a temperature, designs
+    ``Ki = R(T_believed) wc`` from it, and the plant it is plugged into has ``R(T_true)``. So the loop
+    gain is off by the ratio of the two resistances, which is ``alpha`` times the bias - and the
+    question the table answers is whether that is worth the trouble, against the cold gains the rest
+    of this package uses.
+
+    ``biases_k`` is what the estimate is wrong by; 5.1 K per milliohm of unmodelled series resistance
+    is the figure the estimate section measures.
+    """
+    plant = hot_motor(motor, t_true_c)
+    cold = loops.current_pi(motor, bandwidth_hz)
+    truth = loops.current_pi(plant, bandwidth_hz)
+    rows = []
+    for bias in biases_k:
+        believed = hot_motor(motor, t_true_c + bias)
+        gains = loops.current_pi(believed, bandwidth_hz)
+        res = sim.sim_current_step(plant, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                                   vmax=plant["vmax"], wm=wm, gains=(gains["Kp"], gains["Ki"]))
+        mt = metrics.step_metrics(res["trace"], "i", i_ref)
+        rows.append({"bias_k": bias, "t_believed_c": t_true_c + bias,
+                     "ki_ratio_to_truth": gains["Ki"] / truth["Ki"],
+                     "r_ratio": believed["R"] / plant["R"],
+                     "rise_s": mt.get("rise_s"), "overshoot_pct": mt.get("overshoot_pct"),
+                     "settling_s": mt.get("settling_s"), "error_a": mt.get("error")})
+    cold_res = sim.sim_current_step(plant, bandwidth_hz, i_ref=i_ref, t_end=t_end, fsw=fsw,
+                                    vmax=plant["vmax"], wm=wm,
+                                    gains=(cold["Kp"], cold["Ki"]))
+    cold_mt = metrics.step_metrics(cold_res["trace"], "i", i_ref)
+    return {"t_true_c": t_true_c, "rows": rows,
+            "cold": {"rise_s": cold_mt.get("rise_s"), "settling_s": cold_mt.get("settling_s"),
+                     "overshoot_pct": cold_mt.get("overshoot_pct")}}
+
+
+def adapt_from_estimate_markdown(rep) -> str:
+    out = ["| what the estimate is wrong by | believed winding | Ki against the true design | rise | overshoot | settling |",
+           "| ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rep["rows"]:
+        out.append("| %+.1f K | %.1f C | %.3f | %s | %s | %s |" % (
+            r["bias_k"], r["t_believed_c"], r["ki_ratio_to_truth"],
+            "-" if r["rise_s"] is None else "%.3f ms" % (1000.0 * r["rise_s"]),
+            "-" if r["overshoot_pct"] is None else "%.1f%%" % r["overshoot_pct"],
+            "-" if r["settling_s"] is None else "%.3f ms" % (1000.0 * r["settling_s"])))
+    return "\n".join(out)
+
+
 def hot_markdown(rep, motor_name=None, t_end=0.006):
     lines = [textwrap.fill(
         "Current loop designed at %.0f Hz on the winding at 20 C, then run on the same winding at %s "
