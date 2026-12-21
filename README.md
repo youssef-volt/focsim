@@ -31,6 +31,14 @@ Everything here is a simulation. No motor, drive or bench was involved, and the 
 | **Runs at** | 20 kHz control rate, speed loop at 2 kHz, two control periods of transport delay |
 | **Reports** | gains, phase margin with and without the delay, simulated rise time, overshoot, settling, load dip, and the highest bandwidth that stays under 10% overshoot |
 
+## Run it
+
+```bash
+pip install numpy matplotlib
+python3 -m focsim design --rate-sweep      # a current loop designed at each switching rate, with its phase margin
+python3 tests/test_focsim.py
+```
+
 ## The demo
 
 `demo/index.html` is one self-contained page: no server, no build step, no network calls. Move the bandwidth slider and watch the step response ring; change the delay and watch the margin collapse; load the motor and see the dip.
