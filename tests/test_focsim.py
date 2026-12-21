@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from focsim import adapt, autotune, cascade, coupling, encoder, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching, winding
+from focsim import adapt, autotune, cascade, coupling, encoder, fieldweakening as fw, loops, metrics, motor as motor_mod, sensing, sim, switching, thermal_estimate, winding
 
 fails = []
 
@@ -1425,6 +1425,21 @@ check("what does decide something is the crossing, which the resistor moves by a
 for _line in _lo.gate_drive_markdown(_gd).splitlines():
     if _line.startswith("|"):
         check("the README quotes the gate-drive table", _line in _readme, _line)
+
+_hr = thermal_estimate.headroom_table(motor_mod.get("servo-small"))
+check("a hold time is a time to the rating from the believed temperature, and None below the continuous current",
+      all(abs(r["hold_s"] - r["true_hold_s"]) < 1e-12 for r in _hr["rows"] if r["bias_k"] == 0.0)
+      and thermal_estimate.headroom_s(motor_mod.get("servo-small"), 1.0, 40.0) is None
+      and abs(_hr["continuous_a"] - 3.773) < 0.005, _hr["continuous_a"])
+_five = {r["bias_k"]: r for r in _hr["rows"] if r["current_a"] == 5.0}
+check("the estimate's own bias moves the hold the way it is dangerous: a colder belief grants time it does not have",
+      _five[-5.1]["hold_s"] > _five[0.0]["hold_s"] > _five[5.1]["hold_s"]
+      and 10.0 < _five[-5.1]["overrun_s"] < 14.0
+      and abs(_five[5.1]["overrun_s"]) < abs(_five[-5.1]["overrun_s"]),
+      {k: (v["hold_s"], v["overrun_s"]) for k, v in _five.items()})
+for _line in thermal_estimate.headroom_markdown(_hr).splitlines():
+    if _line.startswith("|"):
+        check("the README quotes the headroom table", _line in _readme, _line)
 
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",

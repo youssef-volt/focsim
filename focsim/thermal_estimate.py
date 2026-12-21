@@ -14,6 +14,8 @@ number that decides whether an R-based estimate is a thermometer or a guess.
 
 from __future__ import annotations
 
+import math
+
 #: copper's resistance coefficient, per kelvin, from 20 C
 ALPHA_CU_PER_K = 0.00393
 #: the temperature the winding's own resistance is quoted at
@@ -102,4 +104,62 @@ def noise_markdown(rep) -> str:
              "| ---: | ---: | ---: |"]
     for r in rep["rows"]:
         lines.append("| %.2f A | %.1f C | %.2f K |" % (r["noise_a"], r["mean_c"], r["spread_k"]))
+    return "\n".join(lines)
+
+def headroom_s(motor, i_a, t_believed_c, limit_c=None):
+    """How long a current may be held, if the winding is at the temperature the drive believes.
+
+    This is where the estimate belongs if it is to be a limit rather than a display. A steady-state
+    limit does not need the estimate at all - the current that settles at the rating is a property of
+    the motor - but a *transient* allowance does: a winding that is still cool may hold more than its
+    continuous current for as long as it takes to get hot, and how long that is depends entirely on
+    where it starts. So the believed temperature is the start of the run, and the answer is the time
+    to the rating from there.
+    """
+    from . import winding
+    lim = winding.LIMIT_C if limit_c is None else limit_c
+    return winding.time_to_c(motor, i_a, lim, ambient_c=t_believed_c)
+
+
+def headroom_table(motor, currents=(5.0, 8.0, 12.0), t_true_c=40.0, biases_k=(0.0, -5.1, 5.1),
+                   limit_c=None):
+    """The hold time the estimate grants against the hold time the winding actually has.
+
+    The estimate's own error is 5.1 K per milliohm of unmodelled series resistance. Fed into a
+    steady-state limit that error would be invisible, because a steady-state limit does not use it;
+    fed into a hold time it is the whole answer, and the table says by how much, in seconds and in the
+    direction that matters - a winding believed cooler than it is gets a hold time it does not have.
+    """
+    from . import winding
+    lim = winding.LIMIT_C if limit_c is None else limit_c
+    rows = []
+    for i_a in currents:
+        t_true = headroom_s(motor, i_a, t_true_c, lim)
+        for bias in biases_k:
+            believed = t_true_c + bias
+            t_bel = headroom_s(motor, i_a, believed, lim)
+            if t_bel is None or t_true is None:
+                rows.append({"current_a": i_a, "bias_k": bias, "t_believed_c": believed,
+                             "hold_s": t_bel, "true_hold_s": t_true, "overrun_s": None,
+                             "share": None, "continuous": t_true is None})
+                continue
+            rows.append({"current_a": i_a, "bias_k": bias, "t_believed_c": believed,
+                         "hold_s": t_bel, "true_hold_s": t_true,
+                         "overrun_s": t_bel - t_true,
+                         "share": t_bel / t_true if t_true else None, "continuous": False})
+    return {"rows": rows, "limit_c": lim, "t_true_c": t_true_c,
+            "continuous_a": winding.current_for_c(motor, lim)}
+
+
+def headroom_markdown(rep) -> str:
+    lines = ["| current | estimate bias | believed winding | hold time granted | true hold time | overrun |",
+             "| ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rep["rows"]:
+        if r["continuous"]:
+            lines.append("| %.1f A | %+.1f K | %.1f C | holds for ever | holds for ever | none |" % (
+                r["current_a"], r["bias_k"], r["t_believed_c"]))
+            continue
+        lines.append("| %.1f A | %+.1f K | %.1f C | %.1f s | %.1f s | %+.1f s |" % (
+            r["current_a"], r["bias_k"], r["t_believed_c"], r["hold_s"], r["true_hold_s"],
+            r["overrun_s"]))
     return "\n".join(lines)

@@ -1756,7 +1756,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 363 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 376 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1855,6 +1855,44 @@ So the missing temperature costs a drive two different things, and only one of t
 second is the smaller of the two at these currents and the one a car notices. The temperature is an
 input here as it is everywhere in this package - what the winding actually reaches in a run is the
 `winding` module's job, and nothing couples the two.
+
+## What that estimate is worth as a limit
+
+The Limits say nothing feeds the estimate back into a gain or a limit, and the estimate section above
+stops at the display. The limit is the easier half, and it turns out to be a different quantity than
+it looks. A steady-state limit does not need the estimate at all: the current that settles at the
+rating is a property of the motor, and on the small servo it is 3.77 A whatever the drive believes.
+What does need it is a *hold*: a winding that is still cool may carry more than its continuous current
+for as long as it takes to get hot, and how long that is depends entirely on where it starts. So the
+believed temperature is the start of the run, and the answer is the time to the rating from there.
+
+```bash
+python3 -m focsim headroom --motor servo-small
+```
+```
+<!-- headroom:start -->
+| current | estimate bias | believed winding | hold time granted | true hold time | overrun |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5.0 A | +0.0 K | 40.0 C | 112.5 s | 112.5 s | +0.0 s |
+| 5.0 A | -5.1 K | 34.9 C | 124.5 s | 112.5 s | +12.0 s |
+| 5.0 A | +5.1 K | 45.1 C | 101.5 s | 112.5 s | -11.0 s |
+| 8.0 A | +0.0 K | 40.0 C | 35.5 s | 35.5 s | +0.0 s |
+| 8.0 A | -5.1 K | 34.9 C | 38.5 s | 35.5 s | +3.0 s |
+| 8.0 A | +5.1 K | 45.1 C | 33.0 s | 35.5 s | -2.5 s |
+| 12.0 A | +0.0 K | 40.0 C | 15.0 s | 15.0 s | +0.0 s |
+| 12.0 A | -5.1 K | 34.9 C | 16.0 s | 15.0 s | +1.0 s |
+| 12.0 A | +5.1 K | 45.1 C | 14.0 s | 15.0 s | -1.0 s |
+<!-- headroom:end -->
+```
+
+The estimate's own error is 5.1 K per milliohm of unmodelled series resistance, and this is the one
+place that error is worth something: it is 12 s of a 112.5 s hold at 5 A, 11%, and the sign is the
+dangerous one - a winding believed 5 K cooler than it is gets 12 s it does not have, and the run ends
+above the rating. The error shrinks with the current (8.5% at 8 A, 6.7% at 12 A) because the hold is
+shorter and the same temperature error is a smaller share of it. So the estimate is a usable limit at
+these numbers, with a derating margin of a few kelvin to cover the bridge resistance it cannot see,
+and it is not usable as a gain: nothing here feeds it back into a bandwidth, which is what the Limits
+still say.
 
 ## The winding's temperature from the drive's own voltage and current
 
@@ -2135,7 +2173,10 @@ of it was not in the tool.
   the drive still runs one gain set. The winding's own temperature is estimated now, from the drive's
   voltage and current (`thermal-estimate`, the section above): exact in this model, and 5.1 K per
   milliohm of unmodelled series resistance, which is what decides whether it is a thermometer or a
-  guess. Nothing yet feeds that estimate back into a gain or a limit. `winding` computes the temperature a held current
+  guess. The limit half is closed now (`headroom`, the section above): a steady-state
+  limit needs no estimate, but a hold time does, and the estimate's 5.1 K per milliohm is 12 s of a
+  112.5 s hold at 5 A on the small servo, in the direction that overruns the rating. Nothing yet feeds
+  it back into a gain. `winding` computes the temperature a held current
   produces and how long it takes to get there, from a lumped model with assumed thermal resistance and
   capacity - no airflow, no iron loss, no hot spot inside the slot, no cooling curve after the current
   stops - and it estimates the temperature of a duty, not of the running drive: nothing here fits a

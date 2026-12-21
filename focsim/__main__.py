@@ -862,6 +862,17 @@ def build_parser():
     te.add_argument("--json", action="store_true")
     te.set_defaults(func=cmd_thermal_estimate)
 
+    hd = sub.add_parser("headroom",
+                        help="the hold time an estimated winding temperature grants, and what its "
+                             "own error costs")
+    hd.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
+    hd.add_argument("--currents", type=float, nargs="+", default=[5.0, 8.0, 12.0])
+    hd.add_argument("--start", type=float, default=40.0, help="true winding temperature, C")
+    hd.add_argument("--bias", type=float, nargs="+", default=[0.0, -5.1, 5.1],
+                    help="estimate bias to price, K")
+    hd.add_argument("--json", action="store_true")
+    hd.set_defaults(func=cmd_headroom)
+
     en = sub.add_parser("encoder", help="what an encoder's resolution costs the speed estimate")
     en.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
     en.add_argument("--counts", type=int, nargs="+", default=list(encoder.COUNTS))
@@ -980,6 +991,18 @@ def cmd_thermal_estimate(args):
     print(thermal_estimate.estimate_markdown(dirty))
     print("")
     print(thermal_estimate.noise_markdown(noise))
+
+
+def cmd_headroom(args):
+    """The hold time the winding's estimated temperature grants, against the one it has."""
+    mo = motor_mod.get(args.motor)
+    rep = thermal_estimate.headroom_table(mo, currents=tuple(args.currents),
+                                          t_true_c=args.start, biases_k=tuple(args.bias))
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return
+    print("continuous current at the rating: %.3f A" % rep["continuous_a"])
+    print(thermal_estimate.headroom_markdown(rep))
 
 
 def cmd_winding(args):
