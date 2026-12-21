@@ -1748,7 +1748,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 351 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 363 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -1970,6 +1970,44 @@ python3 -m focsim losses --coss
 | 5.0 | 100 | 5.0 | 3.456 | 8.39 | 41.2% |
 ```
 
+## The gate resistor is where the switching loss comes from
+
+The Limits have said since the first version that gate drive is absent, and it is the last of the
+switch's own terms that was. Priced properly it turns out to be two numbers with nothing in common.
+
+The **gate drive's own dissipation** is `6 Qg Vgs f`: the charge that goes into the gate comes back
+out of it every period, and all of it ends in the gate resistor. At 20 nC, 10 V and 20 kHz that is
+24 mW, 1.2% of the bridge at 5 A rms. It does not depend on the current, the duty or the bus, so it is
+the same kind of term as the output capacitance - a floor, not a curve.
+
+The **edge time** is not a rounding error. While the drain swings, the gate sits on the Miller
+plateau and the driver's current is `(Vgs - Vplateau) / Rg`, so the edge is
+`t = Qgd Rg / (Vgs - Vplateau)` and the energy of a commutation is the overlap triangle,
+`vdc i t / 2`. That is the same quantity this module has always scaled from a reference device: the
+assumed 60 uJ at 400 V and 10 A is a 30 ns edge through 10 ohm, and the calibration below checks it
+to the last digit. Which means the switching loss has a knob the loss table never had, and the knob is
+the resistor someone picked to stop the bridge ringing.
+
+```bash
+python3 -c "from focsim import losses, motor; print(losses.gate_drive_markdown(losses.gate_drive_sweep(motor.get('5065-hub'), 5.0, 20000.0)))"
+```
+| gate resistor | edge time | energy per commutation | switching loss | gate drive loss | conduction | bridge total | gate is | switching takes over at |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.2 Ohm | 6.6 ns | 0.8 uJ | 0.091 W | 24.0 mW | 1.548 W | 1.663 W | 1.4% | 342 kHz |
+| 4.7 Ohm | 14.1 ns | 1.6 uJ | 0.194 W | 24.0 mW | 1.548 W | 1.766 W | 1.4% | 160 kHz |
+| 10.0 Ohm | 30.0 ns | 3.4 uJ | 0.412 W | 24.0 mW | 1.548 W | 1.984 W | 1.2% | 75 kHz |
+| 22.0 Ohm | 66.0 ns | 7.5 uJ | 0.906 W | 24.0 mW | 1.548 W | 2.478 W | 1.0% | 34 kHz |
+| 47.0 Ohm | 141.0 ns | 16.1 uJ | 1.935 W | 24.0 mW | 1.548 W | 3.507 W | 0.7% | 16 kHz |
+
+Two things fall out of the table. The gate drive's own share of the bridge is between 0.7 and 1.4%
+across the whole sweep and it never decides anything, so the missing gate-drive loss was never the
+omission that mattered. What did matter is the column on the right: the same resistor moves the
+frequency where switching overtakes conduction from 342 kHz at 2.2 ohm to 16 kHz at 47 ohm, and this
+drive runs at 20 kHz - so on the stiff gate the bridge is conduction-dominated with room to spare, and
+on the slow one it is already switching-dominated at the frequency it was designed for. The gate
+resistor is an EMI decision and a loss decision at the same time, and until this section the loss half
+of it was not in the tool.
+
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
@@ -2023,7 +2061,15 @@ python3 -m focsim losses --coss
   no recovery at all and half a microsecond already stores all of the charge (0.13 W at 20 kHz, 5.5%
   of the bridge, against 0.30 W of diode drop for the same interval, and 0.26 W and 8.2% at 40 kHz).
   It is left out of the default tables because the charge is an assumed 100 nC at 10 A, so what the
-  table gives is the shape and the ratio, not a device's number. Gate drive is still absent. The
+  table gives is the shape and the ratio, not a device's number. Gate drive is priced in the section
+  below (`losses.gate_charge_loss`, `losses.edge_time_s`, `losses.gate_drive_sweep`): its own
+  dissipation is 24 mW, 1.2% of the bridge, and it never decides anything - but the edge time it sets
+  is the switching loss, because a commutation is `vdc i t / 2` and `t = Qgd Rg / (Vgs - Vplateau)`.
+  The assumed reference device is a 30 ns edge through 10 ohm, which is what the calibration checks,
+  and across 2.2 to 47 ohm the frequency where switching overtakes conduction moves from 342 kHz to
+  16 kHz - so the gate resistor, not the switching frequency, is what decides which loss dominates at
+  20 kHz. What the gate model does not have is the gate loop's own ringing, a non-linear gate charge
+  curve, or a driver whose current is limited rather than set by the resistor. The
   switches' capacitance has a model of its own now (`losses.coss_loss`, the section below):
   `3 C vdc^2 f`, with no current in it at all - 0.138 W at 1 nF and 20 kHz, which is 64% of the
   bridge at 0.2 A rms and 5.8% of it at 5 A, so the light-load end of the loss table is a floor no

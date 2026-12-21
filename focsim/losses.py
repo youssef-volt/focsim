@@ -155,6 +155,54 @@ def switching_loss(fsw_hz: float, vdc_v: float, i_peak_a: float, e_ref_j: float 
     return devices * fsw_hz * switching_energy(vdc_v, i_avg, e_ref, v_ref_v, i_ref_a)
 
 
+#: the gate side of the same assumed device: the charge it takes to switch, the charge that has to
+#: move while the drain is swinging (the Miller charge), the drive voltage and the plateau it sits at.
+#: The gate resistor that reproduces ``E_SW_REF_J`` is 10 ohm, which is what the calibration below
+#: checks: 15 nC through 10 ohm with 5 V across the resistor is a 30 ns edge, and half of 400 V times
+#: 10 A times 30 ns is the 60 uJ the rest of this module is built on.
+QG_C: float = 20.0e-9
+QGD_C: float = 15.0e-9
+VGS_V: float = 10.0
+V_PLATEAU_V: float = 5.0
+RG_REF_OHM: float = 10.0
+
+
+def gate_charge_loss(fsw_hz: float, devices: int = 6, qg_c: float = QG_C,
+                     vgs_v: float = VGS_V) -> float:
+    """What the gate drive itself dissipates, W: ``devices * Qg * Vgs * f``.
+
+    Every transition moves ``Qg`` of charge from the driver to the gate and back, so the driver's
+    supply delivers ``Qg Vgs`` per device per period and all of it ends as heat in the gate resistor.
+    It does not depend on the current, the duty or the bus - the gate is charged whether or not the
+    device is carrying anything - which makes it the same kind of term as the output capacitance.
+    """
+    return devices * qg_c * vgs_v * fsw_hz
+
+
+def edge_time_s(rg_ohm: float = RG_REF_OHM, qgd_c: float = QGD_C, vgs_v: float = VGS_V,
+                v_plateau_v: float = V_PLATEAU_V) -> float:
+    """How long the drain takes to swing, s: ``Qgd Rg / (Vgs - Vplateau)``.
+
+    While the drain is moving, the gate sits on the Miller plateau and the driver's current is
+    ``(Vgs - Vplateau) / Rg``, so the charge that has to move takes ``Qgd`` over that current. This is
+    the edge time the switching loss is really a function of, and it is a resistor and a charge -
+    neither of which the loss model has ever asked for.
+    """
+    if vgs_v <= v_plateau_v:
+        raise ValueError("the drive has to sit above the plateau to move any charge")
+    return qgd_c * rg_ohm / (vgs_v - v_plateau_v)
+
+
+def switching_energy_from_edge(vdc_v: float, i_a: float, t_edge_s: float) -> float:
+    """Energy of one commutation from the overlap alone, J: ``vdc * i * t / 2``.
+
+    The voltage and the current cross over the edge as a triangle, so the product integrates to half
+    the rectangle. It is the same quantity ``switching_energy`` scales from a reference device, which
+    is what lets the gate drive be checked against the number this module already published.
+    """
+    return 0.5 * abs(vdc_v) * abs(i_a) * t_edge_s
+
+
 def diode_loss(i_rms: float, fsw_hz: float, dead_time_s: float, vf_v: float = 0.7) -> float:
     """What the dead interval costs in diode drop, W.
 
@@ -547,6 +595,51 @@ def bridge_thermal_tempco_markdown(rows: list[dict]) -> str:
         out.append("| %.2f %%/K | %.0f K/W | %.1f C | %.3f W | %+.1f%% |" % (
             100.0 * r["tempco_per_k"], r["rth_k_per_w"], r["junction_c"],
             r["inverter_w"], r["rise_pct"]))
+    return "\n".join(out)
+
+
+#: gate resistors to walk, ohm: the range a real gate drive picks between for ringing and EMI
+RG_SWEEP_OHM = (2.2, 4.7, 10.0, 22.0, 47.0)
+
+
+def gate_drive_sweep(motor, i_rms: float = 5.0, fsw_hz: float = 20000.0,
+                     rgs=RG_SWEEP_OHM, rds_on_ohm: float = RDS_ON_OHM,
+                     qg_c: float = QG_C, qgd_c: float = QGD_C) -> list[dict]:
+    """What the gate resistor buys and what it costs, on the same drive.
+
+    The gate drive's own dissipation is one number and it is a rounding error. What is not a rounding
+    error is the edge time the resistor sets, because the switching loss is the overlap of voltage and
+    current across that edge and nothing else: it is linear in ``Rg``. So the resistor chosen to keep
+    the bridge from ringing is the one number that decides whether this drive is conduction- or
+    switching-dominated, and the table is both columns side by side.
+    """
+    vdc = motor["vdc_v"]
+    i_peak = i_rms * math.sqrt(2.0)
+    i_avg = switching_current_average(motor, i_rms, fsw_hz)
+    p_cond = conduction_loss(i_rms, rds_on_ohm,
+                             ripple_var_a2=ripple_variance_a2(motor, i_rms, fsw_hz))
+    p_gate = gate_charge_loss(fsw_hz, 6, qg_c)
+    rows = []
+    for rg in rgs:
+        t_edge = edge_time_s(rg, qgd_c)
+        e_sw = switching_energy_from_edge(vdc, i_avg, t_edge)
+        p_sw = 6.0 * fsw_hz * e_sw
+        rows.append({"rg_ohm": rg, "edge_s": t_edge, "e_sw_j": e_sw,
+                     "p_switch_w": p_sw, "p_gate_w": p_gate, "p_cond_w": p_cond,
+                     "p_bridge_w": p_sw + p_cond + p_gate,
+                     "gate_share_pct": 100.0 * p_gate / (p_sw + p_cond + p_gate),
+                     "crossover_hz": (p_cond / (6.0 * e_sw)) if e_sw > 0.0 else None})
+    return rows
+
+
+def gate_drive_markdown(rows) -> str:
+    out = ["| gate resistor | edge time | energy per commutation | switching loss | gate drive loss | conduction | bridge total | gate is | switching takes over at |",
+           "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.1f Ohm | %.1f ns | %.1f uJ | %.3f W | %.1f mW | %.3f W | %.3f W | %.1f%% | %.0f kHz |" % (
+            r["rg_ohm"], 1e9 * r["edge_s"], 1e6 * r["e_sw_j"], r["p_switch_w"],
+            1000.0 * r["p_gate_w"], r["p_cond_w"], r["p_bridge_w"], r["gate_share_pct"],
+            r["crossover_hz"] / 1000.0 if r["crossover_hz"] else 0.0))
     return "\n".join(out)
 
 

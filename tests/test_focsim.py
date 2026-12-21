@@ -1404,6 +1404,28 @@ for _line in _lo.coss_markdown(_coss).splitlines():
     if _line.startswith("|"):
         check("the README quotes the capacitance table", _line in _readme, _line)
 
+# --- the gate resistor, which is where the switching loss comes from --------------------------
+_gd = _lo.gate_drive_sweep(motor_mod.get("5065-hub"), 5.0, 20000.0)
+check("the gate resistor that reproduces the reference device gives its own switching energy back",
+      abs(_lo.switching_energy_from_edge(400.0, 10.0, _lo.edge_time_s(_lo.RG_REF_OHM))
+          - _lo.E_SW_REF_J) < 1e-12,
+      _lo.switching_energy_from_edge(400.0, 10.0, _lo.edge_time_s(_lo.RG_REF_OHM)))
+check("the edge time is linear in the gate resistor and the switching loss is linear in the edge",
+      all(abs(r["edge_s"] / r["rg_ohm"] - _gd[0]["edge_s"] / _gd[0]["rg_ohm"]) < 1e-18 for r in _gd)
+      and all(abs(r["p_switch_w"] / r["edge_s"]
+                  / (_gd[0]["p_switch_w"] / _gd[0]["edge_s"]) - 1.0) < 1e-12 for r in _gd))
+check("the gate drive's own loss is 6 Qg Vgs f and does not care about the load or the bus",
+      all(abs(r["p_gate_w"] - 6.0 * 20e-9 * 10.0 * 20000.0) < 1e-15 for r in _gd)
+      and abs(_lo.gate_charge_loss(20000.0) - _lo.gate_charge_loss(20000.0, qg_c=20e-9)) < 1e-18)
+check("and it never decides anything: under 2% of the bridge across the whole sweep",
+      all(r["gate_share_pct"] < 2.0 for r in _gd), [r["gate_share_pct"] for r in _gd])
+check("what does decide something is the crossing, which the resistor moves by a factor of 20",
+      _gd[0]["crossover_hz"] > 20.0 * _gd[-1]["crossover_hz"],
+      (_gd[0]["crossover_hz"], _gd[-1]["crossover_hz"]))
+for _line in _lo.gate_drive_markdown(_gd).splitlines():
+    if _line.startswith("|"):
+        check("the README quotes the gate-drive table", _line in _readme, _line)
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
