@@ -60,7 +60,7 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
                      delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
                      tracking_s=None, current_limit_a=None, feedback_delay_samples=0,
-                     duty_bits=0):
+                     duty_bits=0, ref_slew_a_per_s=0.0):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -104,13 +104,21 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
     fb = max(0, int(feedback_delay_samples))
     i_hist = [i] * (fb + 1) if fb else None
     i_meas_f = i
+    i_ref_t = i_start
     for _ in range(int(round(t_end / Ts))):
         i_seen = i_hist[0] if i_hist else i
         i_meas = i_seen + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
         if alpha is not None:
             i_meas_f += alpha * (i_meas - i_meas_f)
             i_meas = i_meas_f
-        err = i_ref - i_meas
+        if ref_slew_a_per_s > 0.0:
+            # a rate limit on the reference: the loop is never asked for more than this many amps a
+            # second, so the integrator cannot wind up on a step it cannot deliver
+            step = ref_slew_a_per_s * Ts
+            i_ref_t = min(i_ref, i_ref_t + step) if i_ref_t < i_ref else max(i_ref, i_ref_t - step)
+        else:
+            i_ref_t = i_ref
+        err = i_ref_t - i_meas
         v_cmd, integ = _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup,
                                 tracking_s if tracking_s is not None else Kp / Ki)
         if current_limit_a is not None:
@@ -142,7 +150,41 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
             "delay_samples": delay_samples, "noise_a": noise_a, "filter_hz": filter_hz,
             "duty_bits": duty_bits,
             "current_limit_a": current_limit_a, "feedback_delay_samples": feedback_delay_samples,
-            "trace": trace}
+            "ref_slew_a_per_s": ref_slew_a_per_s, "trace": trace}
+
+
+#: reference slew rates to visit, A/s; zero is the step the rest of the module applies
+REF_SLEW_CASES = (0.0, 20000.0, 10000.0, 5000.0, 2000.0, 1000.0)
+
+
+def reference_limit_rows(motor, bandwidth_hz, i_ref=5.0, slews=REF_SLEW_CASES, **kw):
+    """What a rate limit on the reference buys, and what it costs in rise time.
+
+    The Limits say a current limit on the current is not a guarantee: the loop delivers a peak above
+    the rating before it gets there, set by ``vmax Td / L``. A limit on the reference is a different
+    promise - it bounds what the loop is asked for - and this is the trade: the peak over the rating
+    against the time the step takes.
+    """
+    rows = []
+    for slew in slews:
+        rep = sim_current_step(motor, bandwidth_hz, i_ref=i_ref, ref_slew_a_per_s=slew, **kw)
+        trace = rep["trace"]
+        peak = max(r["i"] for r in trace)
+        t90 = next((r["t"] for r in trace if r["i"] >= 0.9 * i_ref), None)
+        rows.append({"slew_a_per_s": slew, "peak_a": peak, "t90_us": (1e6 * t90) if t90 else None,
+                     "over_pct": 100.0 * (peak - i_ref) / i_ref if i_ref else 0.0})
+    return rows
+
+
+def reference_limit_markdown(rows) -> str:
+    out = ["| reference slew limit | peak current | over the reference | time to 90% |",
+           "| ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %s | %.2f A | %+.1f%% | %s |" % (
+            "none" if r["slew_a_per_s"] == 0.0 else "%.0f A/s" % r["slew_a_per_s"],
+            r["peak_a"], r["over_pct"],
+            "%.0f us" % r["t90_us"] if r["t90_us"] is not None else "-"))
+    return "\n".join(out)
 
 
 #: duty resolutions to visit, in bits; None is the continuous voltage the rest of the module uses

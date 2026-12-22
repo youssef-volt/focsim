@@ -1756,7 +1756,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 388 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 392 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2118,7 +2118,40 @@ resistor sets the damping and not the period. That is the number a layout has to
 driver's own supply pin, and it is the part of the gate loop the model still does not simulate - the
 section is a closed form for the peak, not a waveform.
 
-## Limits
+## A limit on the reference is a different promise from a limit on the current
+
+The Limits say a current limit on the current is not a guarantee: the loop delivers a peak above the
+rating before it gets there, set by `vmax Td / L`. A rate limit on the reference is a different
+promise - it bounds what the loop is asked for, and the loop then has nothing to overshoot towards.
+`ref_slew_a_per_s` is that limiter, and this is the trade on the 5065 at its own 1 kHz design
+bandwidth, a 5 A step with the current limit set to the same 5 A:
+
+```bash
+python3 -c "from focsim import motor, sim; m = motor.get('5065-hub'); print(sim.reference_limit_markdown(sim.reference_limit_rows(m, 1000.0, i_ref=5.0, current_limit_a=5.0, t_end=0.006)))"
+```
+```
+| reference slew limit | peak current | over the reference | time to 90% |
+| ---: | ---: | ---: | ---: |
+| none | 6.50 A | +29.9% | 250 us |
+| 20000 A/s | 6.15 A | +23.1% | 400 us |
+| 10000 A/s | 5.50 A | +9.9% | 550 us |
+| 5000 A/s | 5.24 A | +4.8% | 1050 us |
+| 2000 A/s | 5.09 A | +1.8% | 2400 us |
+| 1000 A/s | 5.05 A | +0.9% | 4650 us |
+```
+
+The unlimited step is 6.50 A on a 5 A reference, 30% over, and that is the peak the Limits describe:
+the current limit holds the voltage where the current stops rising, but the current is already past
+it by the time the limit sees it. A 10 kA/s reference takes that to 5.50 A and costs 300 us of rise
+time; 2 kA/s takes it to 5.09 A and costs 2.15 ms, which is eight times the rise time for the last
+0.4 A. The knee is where the reference ramp stops being the limit and the loop's own dynamics start
+to matter.
+
+At 2 kHz the same unlimited step reaches 18.26 A - three and a half times the rating - and the 10 kA/s
+limit holds it at 5.19 A. So on a loop fast enough to be worth worrying about, the reference limiter
+is not a refinement of the current limit, it is the thing that makes the current limit true.
+
+## Limits## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
 - **Field weakening is steady state.** It solves the dq voltage equations at each speed; there is
@@ -2276,8 +2309,10 @@ section is a closed form for the peak, not a waveform.
   matters on this plant.
 - **A current limit on the current is not a guarantee.** `current_limit_a` holds the current at the
   rating once it gets there, but the peak is set by `vmax * Td / L` above the limit, which for this
-  winding is 10.9 A. Limiting the reference is a different guarantee: it bounds what the loop is
-  asked for, not what it delivers.
+  winding is 10.9 A. Limiting the reference is a different guarantee, and the section above prices it
+  (`ref_slew_a_per_s`): at the 1 kHz design a 5 A step peaks at 6.50 A unlimited and 5.50 A with a
+  10 kA/s reference ramp, at 300 us of extra rise time, and at 2 kHz the same step goes from 18.26 A
+  to 5.19 A.
 
 ## Licence
 

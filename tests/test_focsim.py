@@ -1470,6 +1470,22 @@ check("the README quotes the gate-ring table",
                                     "README.md")).read()
           for line in _losses.gate_ring_markdown(_gr).splitlines() if line.startswith("|")))
 
+# --- a limit on the reference, which is a different promise from a limit on the current ------
+_rl = sim.reference_limit_rows(motor_mod.get("5065-hub"), 1000.0, i_ref=5.0, current_limit_a=5.0,
+                               t_end=0.006)
+check("the unlimited step overshoots its own current limit by a fifth at least",
+      _rl[0]["peak_a"] > 1.2 * 5.0, _rl[0])
+check("a reference ramp takes the peak down monotonically, to inside 2% of the reference",
+      [r["peak_a"] for r in _rl] == sorted([r["peak_a"] for r in _rl], reverse=True)
+      and _rl[-1]["peak_a"] < 1.02 * 5.0, [round(r["peak_a"], 2) for r in _rl])
+check("and it costs rise time every step of the way",
+      [r["t90_us"] for r in _rl] == sorted([r["t90_us"] for r in _rl])
+      and _rl[-1]["t90_us"] > 5.0 * _rl[0]["t90_us"],
+      [(r["slew_a_per_s"], r["t90_us"]) for r in _rl])
+check("the README quotes the reference-limit table",
+      all(line in _text for line in sim.reference_limit_markdown(_rl).splitlines()
+          if line.startswith("|")))
+
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))
