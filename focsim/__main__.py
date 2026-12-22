@@ -873,6 +873,18 @@ def build_parser():
     hd.add_argument("--json", action="store_true")
     hd.set_defaults(func=cmd_headroom)
 
+    ip = sub.add_parser("interpolate",
+                        help="an encoder that timestamps its edges, against the plain difference")
+    ip.add_argument("--counts", type=int, nargs="+", default=[4096],
+                    help="counts per revolution of the encoder being interpolated")
+    ip.add_argument("--speeds", type=float, nargs="+", default=list(encoder.INTERPOLATION_SPEEDS),
+                    help="speeds to read the floor at, rad/s")
+    ip.add_argument("--clock", type=float, default=encoder.CLOCK_HZ,
+                    help="the capture timer's clock, Hz")
+    ip.add_argument("--periods", type=float, nargs="+", default=list(encoder.PERIODS),
+                    help="sample periods the differenced floor is computed at, s")
+    ip.add_argument("--json", action="store_true")
+    ip.set_defaults(func=cmd_interpolate)
     en = sub.add_parser("encoder", help="what an encoder's resolution costs the speed estimate")
     en.add_argument("--motor", default="servo-small", choices=sorted(motor_mod.EXAMPLES))
     en.add_argument("--counts", type=int, nargs="+", default=list(encoder.COUNTS))
@@ -1059,6 +1071,18 @@ def cmd_encoder(args):
              100.0 * worst["sigma_w"] / 10.0, args.bandwidth, worst["ripple_ratio"],
              best["counts_per_rev"], 1000.0 * best["period_s"], best["ripple_ratio"]))
     return rows
+
+
+def cmd_interpolate(args):
+    """Interpolation: what measuring the time between edges buys, and where it stops buying it."""
+    from . import encoder
+    rep = encoder.interpolation_rows(counts_per_rev=args.counts[0], speeds=tuple(args.speeds),
+                                     clock_hz=args.clock, periods=tuple(args.periods))
+    if args.json:
+        print(json.dumps(rep, indent=1))
+        return rep
+    print(encoder.interpolation_markdown(rep))
+    return rep
 
 
 def cmd_observer(args):

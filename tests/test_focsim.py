@@ -1121,6 +1121,35 @@ check("the README quotes the encoder table",
           in _readme for r in _rows_e),
       [(r["counts_per_rev"], r["period_s"]) for r in _rows_e])
 
+# 41b. interpolation: the quantisation moved onto the clock, and what that trades
+_interp = encoder.interpolation_rows()
+check("the interpolated floor is the differenced one with the sample period swapped for the clock, "
+      "and it carries the square of the speed",
+      abs(encoder.interpolated_noise_rad_s(4096, 100.0)
+          / encoder.interpolated_noise_rad_s(4096, 50.0) - 4.0) < 1e-9)
+_mc_i = encoder.simulate_interpolated_noise(4096, 100.0)
+_an_i = encoder.interpolated_noise_rad_s(4096, 100.0)
+check("the interpolated formula agrees with a Monte Carlo of two rounded timestamps to 5 percent",
+      abs(_mc_i - _an_i) / _an_i < 0.05, (_an_i, _mc_i))
+_cross = math.sqrt(encoder.CLOCK_HZ / encoder.PERIODS[0]) * 2.0 * math.pi / 4096
+check("the two floors cross where one count is one sample period's worth of clock ticks",
+      abs(_cross - 343.0) < 1.0
+      and abs(encoder.interpolated_noise_rad_s(4096, _cross)
+              / encoder.speed_noise_rad_s(4096, encoder.PERIODS[0]) - 1.0) < 1e-6, _cross)
+_rows_i = _interp["rows"]
+check("interpolation wins below that speed and loses above it, in the same table",
+      _rows_i[0]["interpolated_noise"] < _rows_i[0]["difference_noise"][0] / 1000.0
+      and _rows_i[-1]["interpolated_noise"] > 5.0 * _rows_i[-1]["difference_noise"][0],
+      (_rows_i[0]["interpolated_noise"], _rows_i[-1]["interpolated_noise"]))
+check("and its update rate is the edge rate, which falls with the speed",
+      abs(_rows_i[1]["edge_rate_hz"] / _rows_i[0]["edge_rate_hz"] - 10.0) < 1e-9
+      and _rows_i[0]["edge_rate_hz"] > 100.0 > 0.1 * _rows_i[0]["edge_rate_hz"])
+check("the README quotes the interpolation table",
+      all(line in _readme for line in encoder.interpolation_markdown(_interp).splitlines()
+          if line.startswith("|")),
+      [line for line in encoder.interpolation_markdown(_interp).splitlines()
+       if line.startswith("|") and line not in _readme])
+
 # 42. the sampled-data margin: it approaches the continuous one as the switching ratio rises
 _samp = loops.sampled_margins(motor_mod.get("servo-small"), 100.0)
 check("the sampled margin rises with the switching ratio towards the continuous one",

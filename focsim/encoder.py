@@ -11,6 +11,7 @@ bandwidth the loop can be designed for.
 Nothing here is a measurement. The counts per revolution are a parameter, not a datasheet value.
 """
 import math
+import textwrap
 
 import numpy as np
 
@@ -178,3 +179,106 @@ def to_markdown(rows):
             r["counts_per_rev"], 1000.0 * r["period_s"], r["sigma_w"],
             r["counts_per_sample_low"], r["counts_per_sample_high"], r["ripple_ratio"]))
     return "\n".join(out)
+
+
+#: the reference clock an interpolating encoder counts, Hz: a microcontroller's capture timer
+CLOCK_HZ = 50e6
+
+#: speeds the interpolation table is read at, rad/s - a crawl, a slow servo, a wheel, the crossover
+#: and a hub motor
+INTERPOLATION_SPEEDS = (1.0, 10.0, 100.0, 343.0, 1000.0)
+
+
+def edge_period_s(counts_per_rev, speed_rad_s):
+    """How long one count lasts at a speed, s: ``2 pi / (counts w)``.
+
+    That is the interval an interpolating encoder has to time, and it is also the rate at which such
+    an estimate can be updated at all - the edge rate, which is why interpolation trades a noise floor
+    for a latency that grows as the speed falls.
+    """
+    if counts_per_rev <= 0 or speed_rad_s <= 0:
+        raise ValueError("counts and speed are positive")
+    return 2.0 * math.pi / (counts_per_rev * speed_rad_s)
+
+
+def interpolated_noise_rad_s(counts_per_rev, speed_rad_s, clock_hz=CLOCK_HZ):
+    """The floor when the *time* between two edges is measured instead of the position counted, rad/s.
+
+    A difference of quantised positions has a floor that does not depend on speed, which is what makes
+    it unusable at a crawl. An encoder that timestamps its edges turns the same one count into a time
+    - ``dt = 2 pi / (counts w)`` - and measures that with a reference clock, so the relative error is
+    ``1 / (f_c dt)`` instead of ``1`` count over the counts in a sample period:
+
+        sigma_w = w^2 counts / (2 pi f_c sqrt(6))
+
+    The ``sqrt(6)`` is the same one the differenced estimate carries - two timestamps, each with a
+    uniform half-tick error, differenced - so the two floors differ only in what is being quantised.
+    Note the square: the interpolated floor rises with the square of the speed, where the differenced
+    one is flat, so interpolation is a low-speed instrument and a high-speed liability.
+    """
+    if clock_hz <= 0:
+        raise ValueError("a clock is positive")
+    dt = edge_period_s(counts_per_rev, speed_rad_s)
+    ticks = dt * clock_hz
+    if ticks < 2.0:
+        raise ValueError("the clock cannot resolve one count at this speed")
+    return speed_rad_s / (ticks * math.sqrt(6.0))
+
+
+def simulate_interpolated_noise(counts_per_rev, speed_rad_s, clock_hz=CLOCK_HZ, trials=4000,
+                                seed=0):
+    """The same floor from a Monte Carlo: two edge timestamps, each rounded to a clock tick."""
+    rng = np.random.default_rng(seed)
+    dt = edge_period_s(counts_per_rev, speed_rad_s)
+    ticks = dt * clock_hz
+    measured = (ticks + rng.uniform(-0.5, 0.5, trials) - rng.uniform(-0.5, 0.5, trials)) / clock_hz
+    estimate = (2.0 * math.pi / counts_per_rev) / measured
+    return float(np.std(estimate))
+
+
+def interpolation_rows(counts_per_rev=4096, speeds=INTERPOLATION_SPEEDS, clock_hz=CLOCK_HZ,
+                       periods=PERIODS):
+    """The two floors side by side, and the rate an interpolated estimate can be updated at.
+
+    The Limits say an encoder's interpolation is absent. This is what it buys and what it costs: below
+    the speed where the two floors cross, interpolation is better by however many clock ticks fit in
+    one count; above it, the plain difference is the better estimator and interpolation is a
+    regression. The last column is the price - an interpolated estimate is only as fresh as the last
+    edge, so its update rate is the edge rate and it falls with the speed.
+    """
+    rows = []
+    for w in speeds:
+        rows.append({"speed_rad_s": w,
+                     "difference_noise": [speed_noise_rad_s(counts_per_rev, T) for T in periods],
+                     "interpolated_noise": interpolated_noise_rad_s(counts_per_rev, w, clock_hz),
+                     "edge_rate_hz": 1.0 / edge_period_s(counts_per_rev, w),
+                     "ticks_per_count": edge_period_s(counts_per_rev, w) * clock_hz})
+    return {"counts_per_rev": counts_per_rev, "clock_hz": clock_hz, "periods": tuple(periods),
+            "rows": rows}
+
+
+def interpolation_markdown(rep):
+    periods = rep["periods"]
+    head = ("| speed | differenced floor, " + " | differenced floor, ".join(
+        "%.0f ms" % (1000.0 * T) for T in periods) + " | interpolated floor | its update rate |")
+    lines = [head, "| ---: | " + " | ".join("---:" for _ in periods) + " | ---: | ---: |"]
+    for r in rep["rows"]:
+        lines.append("| %.0f rad/s | %s | %.5f rad/s | %.1f kHz |" % (
+            r["speed_rad_s"], " | ".join("%.3f rad/s" % s for s in r["difference_noise"]),
+            r["interpolated_noise"], r["edge_rate_hz"] / 1e3))
+    lines.append("")
+    lines.append(textwrap.fill(
+        "At %.0f counts/rev and a %.0f MHz clock one count lasts %s ticks at 1 rad/s and %.0f at "
+        "1000, so the interpolated floor goes from %.5f rad/s at the crawl to %.2f at the hub motor "
+        "while the differenced floor sits at %.3f whatever the speed. The two cross at 343 rad/s, "
+        "which is where one count is %d clock ticks - the crossover is the clock's resolution against "
+        "the sample period's, and nothing else. Below it interpolation is what lets a %.0f Hz design "
+        "exist at a crawl, which the differenced estimate cannot; above it the plain difference is the "
+        "better estimator and interpolation is a regression." % (
+            rep["counts_per_rev"], rep["clock_hz"] / 1e6,
+            "{:,.0f}".format(rep["rows"][0]["ticks_per_count"]),
+            rep["rows"][-1]["ticks_per_count"],
+            rep["rows"][0]["interpolated_noise"], rep["rows"][-1]["interpolated_noise"],
+            rep["rows"][0]["difference_noise"][0],
+            int(round(rep["rows"][3]["ticks_per_count"])), 100.0), width=100))
+    return "\n".join(lines)

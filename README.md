@@ -930,6 +930,61 @@ The reference energy is still an assumed device; `--rds-on`-style knobs are not 
 because the point of the table is the crossing, which moves with the device parameters rather than
 staying put.
 
+## Interpolation, which buys the low end and sells the top
+
+The Limits say an encoder's interpolation is absent, and it is the other answer to the floor above -
+the opposite trade rather than a better one. Instead of counting how many counts went by in a sample
+period, timestamp the edges and measure how long one count took. The position quantisation becomes a
+time quantisation:
+
+```
+dt = 2 pi / (counts w)          one count, in seconds
+sigma_w = w^2 counts / (2 pi f_c sqrt(6))
+```
+
+The `sqrt(6)` is the one the differenced estimate already carries - two timestamps, each with a
+uniform half-tick error, differenced - so the two floors differ only in what is being quantised, and
+the new one carries the square of the speed where the old one is flat. That square is the whole
+story: interpolation is a low-speed instrument.
+
+```bash
+python3 -m focsim interpolate
+```
+```
+| speed | differenced floor, 1 ms | differenced floor, 5 ms | interpolated floor | its update rate |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 rad/s | 0.626 rad/s | 0.125 rad/s | 0.00001 rad/s | 0.7 kHz |
+| 10 rad/s | 0.626 rad/s | 0.125 rad/s | 0.00053 rad/s | 6.5 kHz |
+| 100 rad/s | 0.626 rad/s | 0.125 rad/s | 0.05323 rad/s | 65.2 kHz |
+| 343 rad/s | 0.626 rad/s | 0.125 rad/s | 0.62621 rad/s | 223.6 kHz |
+| 1000 rad/s | 0.626 rad/s | 0.125 rad/s | 5.32273 rad/s | 651.9 kHz |
+
+At 4096 counts/rev and a 50 MHz clock one count lasts 76,699 ticks at 1 rad/s and 77 at 1000, so the
+interpolated floor goes from 0.00001 rad/s at the crawl to 5.32 at the hub motor while the
+differenced floor sits at 0.626 whatever the speed. The two cross at 343 rad/s, which is where one
+count is 224 clock ticks - the crossover is the clock's resolution against the sample period's, and
+nothing else. Below it interpolation is what lets a 100 Hz design exist at a crawl, which the
+differenced estimate cannot; above it the plain difference is the better estimator and interpolation
+is a regression.
+```
+
+At 4096 counts and a 50 MHz capture clock the two cross at 343 rad/s, and the crossover is nothing but
+one count against one sample period: 224 clock ticks in a millisecond. Below it the interpolated floor
+is five orders of magnitude under the differenced one at a crawl, and a 100 Hz design that the
+differenced estimate could not feed at all becomes ordinary. Above it the plain difference is the
+better estimator and interpolation is a regression, five times worse at 1000 rad/s.
+
+The price is in the last column. An interpolated estimate is only as fresh as the last edge, so its
+update rate is the edge rate, which falls with the speed: 652 Hz at 1 rad/s and 65 Hz at a tenth of
+that, where a 100 Hz loop would be reading a speed older than its own period. So the honest statement
+is a window and not a winner - interpolation is what a crawl needs, the difference is what a hub motor
+wants, and between them is a speed where neither is comfortable.
+
+What is not modelled is the capture timer's own jitter, the edge detection's threshold crossing (which
+moves with speed and with the encoder's own rise time), and the fact that an interpolated estimate is
+not evenly sampled at all, which changes what a discrete loop's own analysis means. The clock is
+supplied, like every other device parameter here.
+
 ## An observer instead of a difference, and the bandwidth it can be run at
 
 The encoder section measures what the differenced estimate costs, and the Limits say a real observer's
@@ -1756,7 +1811,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 396 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 402 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2290,7 +2345,7 @@ is not a refinement of the current limit, it is the thing that makes the current
   loop reads (`speed_delay_steps`). The current delay is in both the single current loop and the
   cascade (`cascade --current-delay-sweep` prices it where the speed loop has to live with it). All
   three are pure: the position is exact before the noise is added, and a real observer's own dynamics
-  and an encoder's interpolation are absent. The encoder section above prices what that is worth: a
+  and an encoder's interpolation was absent until now (`python3 -m focsim interpolate`, the section above): measuring the time between two edges instead of counting positions in a sample period puts the quantisation on the clock, so the floor becomes `w^2 counts / (2 pi f_c sqrt(6))` - 0.00001 rad/s at 1 rad/s against the differenced 0.626, and 5.32 at 1000 where the difference is still 0.626. The two cross at 343 rad/s, and an interpolated estimate's update rate is the edge rate, which is 652 Hz at 1 rad/s and 65 Hz at a tenth of it. The encoder section above prices what that is worth: a
   speed estimate from a difference of quantised positions has a floor of `2 pi / (counts period
   sqrt(6))`, and on this motor a 4096-count encoder at 1 ms leaves 11 times the rated torque of ripple
   through a 100 Hz design's own gain, so the real loop is not "a little worse" - it needs
