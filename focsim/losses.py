@@ -803,3 +803,99 @@ def gate_ring_markdown(rows) -> str:
             r["rg_ohm"], r["ring_hz"] / 1e6, r["damping_ratio"], r["peak_v"],
             r["margin_to_rating"]))
     return "\n".join(out)
+
+
+#: a current-limited gate driver, and the device's own transfer characteristic, both assumed
+GATE_DRIVE_CURRENTS_A = (0.1, 0.2, 0.5, 1.0, 2.0)
+VTH_V: float = 3.0
+GM_A_PER_V: float = 8.0
+
+
+def gate_plateau_v(i_a: float, vth_v: float = VTH_V, gm_a_per_v: float = GM_A_PER_V) -> float:
+    """The Miller plateau at a drain current: ``Vth + I / gm``.
+
+    A resistor-driven gate sits on this plateau while the drain moves, so the drive voltage left to
+    push charge through the resistor is ``Vgs - Vplateau`` - and it shrinks as the current rises. A
+    driver that limits its own current does not care: it delivers the same amps at every plateau, so
+    the edge time it produces is the same at every load. That is the difference the resistor model in
+    this file cannot express, and it is the one the gate-drive section of the README could not price.
+    """
+    if i_a < 0.0:
+        raise ValueError("a drain current is not negative")
+    return vth_v + i_a / gm_a_per_v
+
+
+def edge_time_from_current_s(i_drive_a: float, qgd_c: float = QGD_C) -> float:
+    """A current-limited driver: ``t = Qgd / I``, and nothing else in it."""
+    if i_drive_a <= 0.0:
+        raise ValueError("a drive current is positive")
+    return qgd_c / i_drive_a
+
+
+def equivalent_rg_ohm(i_drive_a: float, vgs_v: float = VGS_V,
+                      v_plateau_v: float = V_PLATEAU_V) -> float:
+    """The resistor that would give the same edge time: ``(Vgs - Vplateau) / I``.
+
+    This is why the two driver models agree at one operating point and diverge at every other: the
+    equivalent resistance is not a constant, it is the plateau's own voltage divided by the drive
+    current, and the plateau moves with the load.
+    """
+    if i_drive_a <= 0.0:
+        raise ValueError("a drive current is positive")
+    return (vgs_v - v_plateau_v) / i_drive_a
+
+
+def gate_current_rows(currents=GATE_DRIVE_CURRENTS_A, i_load_a: float = 10.0,
+                      rg_ohm: float = RG_REF_OHM, qgd_c: float = QGD_C, vgs_v: float = VGS_V,
+                      vth_v: float = VTH_V, gm_a_per_v: float = GM_A_PER_V,
+                      vdc_v: float = 16.8) -> list[dict]:
+    """The same bridge driven through a resistor and driven by a current source.
+
+    One row per drive current, at one load: the edge time each model gives, the resistor that would
+    match the current-limited one, and the commutation energy each burns. The resistor column is
+    evaluated at the plateau the load actually produces, which is the whole reason the two differ.
+    """
+    rows = []
+    v_plateau = gate_plateau_v(i_load_a, vth_v, gm_a_per_v)
+    for i_drive in currents:
+        t_resistor = edge_time_s(rg_ohm, qgd_c, vgs_v, v_plateau)
+        t_current = edge_time_from_current_s(i_drive, qgd_c)
+        rows.append({"i_drive_a": i_drive, "edge_resistor_s": t_resistor,
+                     "edge_current_s": t_current,
+                     "rg_equivalent_ohm": equivalent_rg_ohm(i_drive, vgs_v, v_plateau),
+                     "e_resistor_j": switching_energy_from_edge(vdc_v, i_load_a, t_resistor),
+                     "e_current_j": switching_energy_from_edge(vdc_v, i_load_a, t_current)})
+    return rows
+
+
+def gate_load_rows(loads=(1.0, 5.0, 10.0, 20.0), rg_ohm: float = RG_REF_OHM,
+                   i_drive_a: float = 0.5, qgd_c: float = QGD_C, vgs_v: float = VGS_V,
+                   vth_v: float = VTH_V, gm_a_per_v: float = GM_A_PER_V,
+                   vdc_v: float = 16.8) -> list[dict]:
+    """And the same two drivers across the load, which is where the resistor one comes apart."""
+    rows = []
+    for i in loads:
+        v_plateau = gate_plateau_v(i, vth_v, gm_a_per_v)
+        t_resistor = edge_time_s(rg_ohm, qgd_c, vgs_v, v_plateau)
+        t_current = edge_time_from_current_s(i_drive_a, qgd_c)
+        rows.append({"i_load_a": i, "plateau_v": v_plateau,
+                     "edge_resistor_s": t_resistor, "edge_current_s": t_current,
+                     "slower_by_pct": 100.0 * (t_resistor / t_current - 1.0)})
+    return rows
+
+
+def gate_current_markdown(rows, load_rows) -> str:
+    out = ["| drive current | edge, current-limited | edge, 10 ohm and this plateau | equivalent Rg | energy, current | energy, resistor |",
+           "| ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.1f A | %.1f ns | %.1f ns | %.1f ohm | %.1f uJ | %.1f uJ |" % (
+            r["i_drive_a"], 1e9 * r["edge_current_s"], 1e9 * r["edge_resistor_s"],
+            r["rg_equivalent_ohm"], 1e6 * r["e_current_j"], 1e6 * r["e_resistor_j"]))
+    out.append("")
+    out.append("| drain current | plateau | edge, 10 ohm | edge, 0.5 A driver | the resistor is slower by |")
+    out.append("| ---: | ---: | ---: | ---: | ---: |")
+    for r in load_rows:
+        out.append("| %.0f A | %.1f V | %.1f ns | %.1f ns | %+.0f%% |" % (
+            r["i_load_a"], r["plateau_v"], 1e9 * r["edge_resistor_s"],
+            1e9 * r["edge_current_s"], r["slower_by_pct"]))
+    return "\n".join(out)

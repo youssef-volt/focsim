@@ -1756,7 +1756,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 392 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 396 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2118,6 +2118,47 @@ resistor sets the damping and not the period. That is the number a layout has to
 driver's own supply pin, and it is the part of the gate loop the model still does not simulate - the
 section is a closed form for the peak, not a waveform.
 
+## The driver's current, which is the other way to set an edge
+
+The Limits say the gate model has no driver whose current is limited rather than set by the resistor,
+and that is a different device, not a different resistor. A resistor-driven gate sits on the Miller
+plateau while the drain moves, so the charge moves at `(Vgs - Vplateau) / Rg` and the edge takes
+`Qgd Rg / (Vgs - Vplateau)` - which is the model in this file. A current-limited driver delivers its
+own amps whatever the plateau is doing, so the edge takes `Qgd / I` and nothing else.
+
+```bash
+python3 -c "from focsim import losses as L; print(L.gate_current_markdown(L.gate_current_rows(), L.gate_load_rows()))"
+```
+```
+| drive current | edge, current-limited | edge, 10 ohm and this plateau | equivalent Rg | energy, current | energy, resistor |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.1 A | 150.0 ns | 26.1 ns | 57.5 ohm | 12.6 uJ | 2.2 uJ |
+| 0.2 A | 75.0 ns | 26.1 ns | 28.8 ohm | 6.3 uJ | 2.2 uJ |
+| 0.5 A | 30.0 ns | 26.1 ns | 11.5 ohm | 2.5 uJ | 2.2 uJ |
+| 1.0 A | 15.0 ns | 26.1 ns | 5.8 ohm | 1.3 uJ | 2.2 uJ |
+| 2.0 A | 7.5 ns | 26.1 ns | 2.9 ohm | 0.6 uJ | 2.2 uJ |
+
+| drain current | plateau | edge, 10 ohm | edge, 0.5 A driver | the resistor is slower by |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 A | 3.1 V | 21.8 ns | 30.0 ns | -27% |
+| 5 A | 3.6 V | 23.5 ns | 30.0 ns | -22% |
+| 10 A | 4.2 V | 26.1 ns | 30.0 ns | -13% |
+| 20 A | 5.5 V | 33.3 ns | 30.0 ns | +11% |
+```
+
+The first table says the two are the same device when you line them up: a drive current of `I` is a
+resistor of `(Vgs - Vplateau) / I`, 0.5 A against 11.5 ohm here. The second table is why they are not.
+The plateau is `Vth + I/gm`, so it rises with the load, and a resistor's edge time rises with it -
+21.8 ns at 1 A, 33.3 ns at 20 A through the same 10 ohm - while the current-limited driver's stays at
+30 ns. They cross at about 14 A, so a gate resistor chosen from a light-load measurement is the
+*slower* of the two at full current and the faster one below the crossing, and a table that quotes one
+edge time for a gate resistor is quoting the edge time at one load.
+
+Two assumptions carry it, and both are of the same kind as the rest of this file: the transfer
+characteristic is a straight line at 8 A/V from a 3 V threshold, and the drive current is exactly what
+the driver says. A real device's `gm` falls at high current, which makes the resistor's edge time rise
+faster than this table shows, and a real driver's current sags as the gate approaches its rail.
+
 ## A limit on the reference is a different promise from a limit on the current
 
 The Limits say a current limit on the current is not a guarantee: the loop delivers a peak above the
@@ -2151,7 +2192,7 @@ At 2 kHz the same unlimited step reaches 18.26 A - three and a half times the ra
 limit holds it at 5.19 A. So on a loop fast enough to be worth worrying about, the reference limiter
 is not a refinement of the current limit, it is the thing that makes the current limit true.
 
-## Limits## Limits
+## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
 - **Field weakening is steady state.** It solves the dq voltage equations at each speed; there is
@@ -2211,8 +2252,12 @@ is not a refinement of the current limit, it is the thing that makes the current
   The assumed reference device is a 30 ns edge through 10 ohm, which is what the calibration checks,
   and across 2.2 to 47 ohm the frequency where switching overtakes conduction moves from 342 kHz to
   16 kHz - so the gate resistor, not the switching frequency, is what decides which loss dominates at
-  20 kHz. What the gate model does not have is a non-linear gate charge curve, or a driver whose current is
-  limited rather than set by the resistor. The gate loop's own ringing is priced in the section below
+  20 kHz. What the gate model does not have is a non-linear gate charge curve - and a driver whose
+  current is limited rather than set by the resistor is in now (`losses.edge_time_from_current_s`,
+  `gate_current_rows`, the section below): a drive current is a resistor of
+  `(Vgs - Vplateau)/I`, so the two agree when lined up at one operating point, and they come apart
+  across the load because the plateau is `Vth + I/gm` - 21.8 ns at 1 A against 33.3 ns at 20 A through
+  10 ohm, while a 0.5 A driver stays at 30 ns. They cross at about 14 A. The gate loop's own ringing is priced in the section below
   (`losses.gate_ring_rows`): the same resistor that sets the edge time damps it, and at 10 ohm the
   gate peaks at the 12 V drive with 1.67 times the margin to a 20 V part, while at half an ohm - the
   fast end of the loss sweep - it rings to 19.8 V, which is the rating. The two constraints meet at

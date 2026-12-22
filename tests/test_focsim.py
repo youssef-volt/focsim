@@ -1382,6 +1382,23 @@ check("the crossing at 0.2 A more than halves when the ripple peaks are charged"
 for _line in _lo.switching_ripple_markdown(_sw_rip).splitlines():
     check("the README quotes the ripple-peak switching table", _line in _foc_readme, _line)
 
+# ---- the driver's current, the other way to set an edge --------------------------------------
+_gc = _losses.gate_current_rows()
+_gl = _losses.gate_load_rows()
+check("a drive current is a resistor of (Vgs - Vplateau)/I, so the two models agree when lined up",
+      abs(_gc[2]["rg_equivalent_ohm"] - (10.0 - _gl[2]["plateau_v"]) / 0.5) < 1e-9,
+      _gc[2]["rg_equivalent_ohm"])
+check("a current-limited edge is Qgd/I and does not move with the load, while the resistor's does",
+      abs(_gl[0]["edge_current_s"] - _gl[-1]["edge_current_s"]) < 1e-15
+      and _gl[-1]["edge_resistor_s"] > 1.4 * _gl[0]["edge_resistor_s"],
+      [(r["edge_resistor_s"], r["edge_current_s"]) for r in _gl])
+check("the plateau is Vth + I/gm, which is why the resistor's edge time rises",
+      abs(_gl[3]["plateau_v"] - (3.0 + 20.0 / 8.0)) < 1e-12, _gl[3]["plateau_v"])
+check("the README quotes the driver-current tables",
+      all(line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                    "README.md")).read()
+          for line in _losses.gate_current_markdown(_gc, _gl).splitlines() if line.startswith("|")))
+
 # the count guard belongs at the end: where it sat, it compared the README with the checks that ran
 # before it, so every check added after it - including this section's - was invisible to it and the
 # stated count had drifted from 298 to 310.
