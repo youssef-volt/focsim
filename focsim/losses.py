@@ -754,3 +754,52 @@ def switching_ripple_markdown(rows) -> str:
             dominates))
     return "\n".join(out)
 
+
+# ---- the gate loop's own ringing, which the edge-time model does not have ----------------
+
+#: the gate loop's parasitic inductance, package plus the trace to the driver. A few nanohenries is
+#: what a compact layout gives, and it is the number the ringing below is most sensitive to.
+GATE_LOOP_NH = 10.0
+#: the device's input capacitance, which with the loop inductance sets the gate loop's impedance
+GATE_CISS_NF = 3.0
+
+
+def gate_ring_rows(gate_resistances_ohm=(0.5, 1.0, 2.2, 4.7, 10.0, 22.0),
+                   loop_inductance_nh: float = GATE_LOOP_NH,
+                   ciss_nf: float = GATE_CISS_NF, drive_v: float = 12.0,
+                   rating_v: float = 20.0) -> list[dict]:
+    """What the gate resistor does to the gate loop's ringing, which the edge model leaves out.
+
+    The Limits say the gate model has no gate-loop ringing. A gate drive is a step into the device's
+    input capacitance through the resistor, and the loop's own inductance sits in series with both,
+    so the gate voltage overshoots the drive level by ``1 + exp(-pi z / sqrt(1 - z^2))`` with
+    ``z = (Rg / 2) sqrt(Ciss / L)``. The resistor that sets the edge time is the same one that damps
+    this, which is why the two are one design decision and not two.
+    """
+    if loop_inductance_nh <= 0.0 or ciss_nf <= 0.0:
+        raise ValueError("an inductance and a capacitance are positive")
+    l_h = loop_inductance_nh * 1e-9
+    c_f = ciss_nf * 1e-9
+    f_hz = 1.0 / (2.0 * math.pi * math.sqrt(l_h * c_f))
+    rows = []
+    for rg in gate_resistances_ohm:
+        zeta = 0.5 * rg * math.sqrt(c_f / l_h)
+        if zeta >= 1.0:
+            factor = 1.0
+        else:
+            factor = 1.0 + math.exp(-math.pi * zeta / math.sqrt(1.0 - zeta * zeta))
+        peak = drive_v * factor
+        rows.append({"rg_ohm": rg, "ring_hz": f_hz, "damping_ratio": zeta,
+                     "overshoot_factor": factor, "peak_v": peak,
+                     "margin_to_rating": rating_v / peak})
+    return rows
+
+
+def gate_ring_markdown(rows) -> str:
+    out = ["| gate resistor | ring frequency | damping ratio | peak gate voltage | against a 20 V rating |",
+           "| ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.1f ohm | %.1f MHz | %.2f | %.1f V | %.2fx |" % (
+            r["rg_ohm"], r["ring_hz"] / 1e6, r["damping_ratio"], r["peak_v"],
+            r["margin_to_rating"]))
+    return "\n".join(out)

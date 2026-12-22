@@ -1459,6 +1459,17 @@ for _line in adapt.adapt_from_estimate_markdown(_ag).splitlines():
         check("the README quotes the gain-schedule table", _line in _readme, _line)
 
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
+_gr = _losses.gate_ring_rows()
+check("the gate loop is damped by the resistor that sets the edge time, and rings below about an ohm",
+      _gr[0]["peak_v"] > 1.5 * 12.0 and _gr[-1]["peak_v"] == 12.0,
+      [round(r["peak_v"], 2) for r in _gr])
+check("the ring frequency is the LC and does not move with the resistor",
+      all(abs(r["ring_hz"] - _gr[0]["ring_hz"]) < 1e-6 for r in _gr), _gr[0]["ring_hz"])
+check("the README quotes the gate-ring table",
+      all(line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                    "README.md")).read()
+          for line in _losses.gate_ring_markdown(_gr).splitlines() if line.startswith("|")))
+
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))

@@ -1756,7 +1756,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 385 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 388 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2082,6 +2082,42 @@ on the slow one it is already switching-dominated at the frequency it was design
 resistor is an EMI decision and a loss decision at the same time, and until this section the loss half
 of it was not in the tool.
 
+### The gate loop rings, and the resistor that sets the edge time is the damper
+
+The Limits say the gate model has no gate-loop ringing. A gate drive is a step into the device's input
+capacitance through the gate resistor, with the loop's own inductance in series with both, so the gate
+voltage overshoots the drive level by `1 + exp(-pi z / sqrt(1 - z^2))` with
+`z = (Rg / 2) sqrt(Ciss / L)`. The same resistor that sets the edge time - and therefore the switching
+loss above - is the one that damps this, which makes the two one decision rather than two.
+
+```bash
+python3 -c "from focsim import losses; print(losses.gate_ring_markdown(losses.gate_ring_rows()))"
+```
+```
+<!-- gatering:start -->
+| gate resistor | ring frequency | damping ratio | peak gate voltage | against a 20 V rating |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.5 ohm | 29.1 MHz | 0.14 | 19.8 V | 1.01x |
+| 1.0 ohm | 29.1 MHz | 0.27 | 16.9 V | 1.18x |
+| 2.2 ohm | 29.1 MHz | 0.60 | 13.1 V | 1.52x |
+| 4.7 ohm | 29.1 MHz | 1.29 | 12.0 V | 1.67x |
+| 10.0 ohm | 29.1 MHz | 2.74 | 12.0 V | 1.67x |
+| 22.0 ohm | 29.1 MHz | 6.02 | 12.0 V | 1.67x |
+<!-- gatering:end -->
+```
+
+Two ends of it are worth naming. At the 10 ohm this repository's edge time is calibrated on, the loop
+is damped and the gate peaks at the 12 V drive with 1.67 times the margin to a 20 V part. At half an
+ohm - which is on the fast end of the switching-loss sweep above - the loop rings to 19.8 V, which is
+the rating itself: the fastest edge the sweep prices is also the one that puts the gate at its
+absolute maximum. The two constraints meet at about an ohm, and a design that picks the gate resistor
+from the loss table alone is picking it from half the problem.
+
+The ring frequency is 29 MHz at these parasitics and does not move with the resistor, because the
+resistor sets the damping and not the period. That is the number a layout has to keep off the gate
+driver's own supply pin, and it is the part of the gate loop the model still does not simulate - the
+section is a closed form for the peak, not a waveform.
+
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
@@ -2142,8 +2178,12 @@ of it was not in the tool.
   The assumed reference device is a 30 ns edge through 10 ohm, which is what the calibration checks,
   and across 2.2 to 47 ohm the frequency where switching overtakes conduction moves from 342 kHz to
   16 kHz - so the gate resistor, not the switching frequency, is what decides which loss dominates at
-  20 kHz. What the gate model does not have is the gate loop's own ringing, a non-linear gate charge
-  curve, or a driver whose current is limited rather than set by the resistor. The
+  20 kHz. What the gate model does not have is a non-linear gate charge curve, or a driver whose current is
+  limited rather than set by the resistor. The gate loop's own ringing is priced in the section below
+  (`losses.gate_ring_rows`): the same resistor that sets the edge time damps it, and at 10 ohm the
+  gate peaks at the 12 V drive with 1.67 times the margin to a 20 V part, while at half an ohm - the
+  fast end of the loss sweep - it rings to 19.8 V, which is the rating. The two constraints meet at
+  about an ohm, so a gate resistor chosen from the loss table alone is chosen from half the problem. The
   switches' capacitance has a model of its own now (`losses.coss_loss`, the section below):
   `3 C vdc^2 f`, with no current in it at all - 0.138 W at 1 nF and 20 kHz, which is 64% of the
   bridge at 0.2 A rms and 5.8% of it at 5 A, so the light-load end of the loss table is a floor no
