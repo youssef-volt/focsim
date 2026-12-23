@@ -1574,6 +1574,37 @@ check("and at least one saturating row does not settle at all, which is the runa
 check("the README quotes the saturated table and the paragraph that reads it",
       sim.saturated_step_markdown(_sat_rows) in readme)
 
+# --- the fit on a winding that saturates --------------------------------------------------------
+_sat = autotune.saturation_rows(motor_mod.get("5065-hub"))
+_lin = [r for r in _sat if r["knee_a"] is None]
+_deep = [r for r in _sat if r["knee_a"] is not None]
+check("autotune on a linear winding: R and L come back to three figures at every step size",
+      all(abs(r["l_ratio"] - 1.0) < 0.002 and abs(r["r_ohm"] / r["r_true_ohm"] - 1.0) < 0.002
+          for r in _lin),
+      [(r["step_fraction"], round(r["l_ratio"], 5)) for r in _lin])
+check("autotune on a saturating winding: L comes back low, and lower the bigger the step",
+      all(r["l_ratio"] < 0.96 for r in _deep)
+      and all(_deep[i]["l_ratio"] > _deep[i + 1]["l_ratio"]
+              for i in range(len(_deep) - 1) if _deep[i]["knee_a"] == _deep[i + 1]["knee_a"]))
+check("what the fit returns is the static inductance at the current reached, not the incremental one",
+      all(abs(r["l_ratio"] - r["l_static_ratio"]) < 0.03 for r in _deep)
+      and all(r["l_incremental_ratio"] < 0.6 * r["l_ratio"] for r in _deep
+              if r["step_fraction"] >= 0.75),
+      [(round(r["l_ratio"], 3), round(r["l_static_ratio"], 3), round(r["l_incremental_ratio"], 3))
+       for r in _deep if r["step_fraction"] >= 0.75])
+check("the knee does not change the answer, only the current it happens at",
+      all(abs(a["l_ratio"] - b["l_ratio"]) < 1e-3
+          for a, b in zip([r for r in _deep if r["knee_a"] == 10.0],
+                          [r for r in _deep if r["knee_a"] == 40.0])))
+check("the residual is the fit's own warning: a milliamp on the linear winding, an amp on the knee",
+      max(r["resid_rms_a"] for r in _lin) < 0.002
+      and max(r["resid_rms_a"] for r in _deep) > 1.0)
+check("the README quotes the saturated-fit table and the paragraph that reads it",
+      autotune.saturation_markdown(_sat) in open(
+          os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "README.md")).read())
+
+
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))

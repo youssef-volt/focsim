@@ -29,6 +29,8 @@ and PWM ripple that this recording does not. The delay and the sensor noise are 
 because those are the two things that actually cost the fit its precision.
 """
 import math
+
+from . import sim
 import random
 
 from . import loops, metrics, sim
@@ -63,11 +65,17 @@ def _tau_span(motor):
 
 
 def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
-                delay_samples=2, noise_a=0.0, quant_a=0.0, seed=0, we_rad_s=0.0):
+                delay_samples=2, noise_a=0.0, quant_a=0.0, seed=0, we_rad_s=0.0,
+                i_knee_a=None):
     """A voltage step, sampled at the control rate: the recording a drive would hand you.
 
     The plant is the same winding model the rest of the package uses, integrated at ``fsw*substeps``.
     ``noise_a`` is Gaussian on the measurement only, ``quant_a`` rounds it to the converter's steps.
+
+    ``i_knee_a`` is the winding's saturation knee, and it is the same plant ``sim`` integrates: the
+    flux is ``L0 i / (1 + (i/i_knee)^2)``, so the inductance the voltage equation sees is the
+    incremental one, ``sim.incremental_inductance_uh``. ``None`` is the linear winding every number
+    committed before this used.
 
     ``we_rad_s`` is the electrical frequency the machine is already running at. At zero - the default,
     and what every result committed before this used - the coupling term is zero and the q axis is
@@ -100,7 +108,10 @@ def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
                 i += (v - motor["R"] * i - we_rad_s * motor["L"] * i_d - motor["ke"] * we_rad_s) / motor["L"] * dt
                 i_d += (0.0 - motor["R"] * i_d + we_rad_s * motor["L"] * i) / motor["L"] * dt
             else:
-                i += (v - motor["R"] * i) / motor["L"] * dt
+                l_now = motor["L"]
+                if i_knee_a:
+                    l_now = sim.incremental_inductance_uh(motor["L"] * 1e6, i, i_knee_a) * 1e-6
+                i += (v - motor["R"] * i) / l_now * dt
             t += dt
         meas = i + (rng.gauss(0.0, noise_a) if noise_a else 0.0)
         if quant_a:
@@ -108,7 +119,7 @@ def record_step(motor, v_step_v=None, t_end=None, fsw=20000.0, substeps=20,
         rows.append({"t": t, "i": meas})
     return {"v_step_v": v_step_v, "fsw": fsw, "noise_a": noise_a, "quant_a": quant_a,
             "delay_samples": delay_samples, "t_end": t_end, "rows": rows,
-            "tau_true_s": tau, "we_rad_s": float(we_rad_s)}
+            "tau_true_s": tau, "we_rad_s": float(we_rad_s), "i_knee_a": i_knee_a}
 
 
 def _linear_fit(ts, ys, td, tau):
@@ -221,6 +232,103 @@ def fit_step(rec, delay_samples=None, tau_lo_s=None, tau_hi_s=None):
             "delay_samples": td / tsamp, "resid_rms_a": math.sqrt(sse / n),
             "n_samples": n, "noise_a": rec["noise_a"],
             "delay_fixed": delay_samples is not None}
+
+
+
+#: the saturation knees the fit is run against, A. A knee is where the flux curve turns over, so a
+#: step has to stay below it: the fractions below are of the knee, not of the motor's rating
+SATURATION_KNEES_A = (10.0, 20.0, 40.0)
+
+#: how far up to the knee the step goes
+SATURATION_STEP_FRACTIONS = (0.25, 0.5, 0.75, 0.9)
+
+
+def saturation_rows(motor, fractions=SATURATION_STEP_FRACTIONS, knees=SATURATION_KNEES_A,
+                    noise_a=0.0, quant_a=QUANT_A, delay_samples=2.0):
+    """What the R-and-L fit returns when the winding it is fitted to saturates.
+
+    The Limits say the autotune recording is synthetic and that saturation is absent from it. This is
+    the recording with the saturation in, using the same plant ``sim`` integrates, and the same fit the
+    section above uses - nothing new is fitted, the question is only what the fit reports.
+
+    The control is the linear winding: the same steps against ``i_knee_a=None``, where the fit has to
+    return R and L whatever the step size is. The rows against a knee are the ones worth reading,
+    because a drive's autotune does not know the knee and the fit has no term for it.
+
+    Two candidate explanations are in the table, because the first one tried was wrong: the fit might
+    return the *incremental* inductance at the current the step reached - the one the voltage equation
+    was integrating at the end of the transient - or the *static* one, ``L0 / (1 + (i/i_knee)^2)``.
+    They are a factor of nine apart at nine tenths of the knee, so the table says which.
+    """
+    m = normalise(motor)
+    l0_uh = m["L"] * 1e6
+    rows = []
+    cases = [(None, f) for f in fractions] + [(k, f) for k in knees for f in fractions]
+    for knee, frac in cases:
+        v_step = m["R"] * frac * (knee if knee else (m.get("iq_a") or I_STEP_A * 2.0))
+        rec = record_step(m, v_step_v=v_step, noise_a=noise_a, quant_a=quant_a,
+                          delay_samples=delay_samples, i_knee_a=knee)
+        fit = fit_step(rec, delay_samples=delay_samples)
+        if fit is None:
+            continue
+        i_end = rec["rows"][-1]["i"]
+        l_inc = (sim.incremental_inductance_uh(l0_uh, i_end, knee) if knee else l0_uh)
+        l_static = (l0_uh / (1.0 + (i_end / knee) ** 2) if knee else l0_uh)
+        rows.append({"knee_a": knee, "step_fraction": frac, "v_step_v": v_step,
+                     "i_end_a": i_end, "r_ohm": fit["R_ohm"], "r_true_ohm": m["R"],
+                     "l_uh": fit["L_uh"], "l0_uh": l0_uh,
+                     "l_ratio": fit["L_uh"] / l0_uh,
+                     "l_incremental_ratio": l_inc / l0_uh,
+                     "l_static_ratio": l_static / l0_uh,
+                     "resid_rms_a": fit["resid_rms_a"]})
+    return rows
+
+
+def saturation_markdown(rows, motor_name="5065-hub") -> str:
+    import textwrap
+    out = ["| knee | step, of the knee | voltage | current reached | R from the fit | against R "
+           "| L from the fit | against L0 | the static L there | the incremental L there "
+           "| the fit's residual |",
+           "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        knee = "none" if r["knee_a"] is None else "%.0f A" % r["knee_a"]
+        out.append("| %s | %.2f | %.2f V | %.2f A | %.4f ohm | %.3fx | %.1f uH | %.3fx | %.3fx "
+                   "| %.3fx | %.1f mA |" % (
+                       knee, r["step_fraction"], r["v_step_v"], r["i_end_a"], r["r_ohm"],
+                       r["r_ohm"] / r["r_true_ohm"], r["l_uh"], r["l_ratio"],
+                       r["l_static_ratio"], r["l_incremental_ratio"], 1000.0 * r["resid_rms_a"]))
+    out.append("")
+    lin = [r for r in rows if r["knee_a"] is None]
+    deep = [r for r in rows if r["knee_a"] is not None]
+    worst = max(deep, key=lambda r: abs(1.0 - r["l_ratio"]))
+    best = min(deep, key=lambda r: abs(1.0 - r["l_ratio"]))
+    lin = [r for r in rows if r["knee_a"] is None]
+    deep = [r for r in rows if r["knee_a"] is not None]
+    worst = max(deep, key=lambda r: abs(1.0 - r["l_ratio"]))
+    lin_resid = max(r["resid_rms_a"] for r in lin)
+    out.append(textwrap.fill(
+        "The control is the top block: on the linear winding the fit returns %.3f to %.3f of L0 and "
+        "%.3f to %.3f of R whatever the step size is, with a residual of %.1f mA, so a step size that "
+        "moves the answer is the saturation and not the fit. Against a knee the L it returns falls "
+        "with the step: %.2fx L0 at a quarter of a %.0f A knee and %.2fx at nine tenths of it, which "
+        "is %.0f%% low. R barely moves - it comes back within 1.5%% of the truth in every row, because "
+        "the final current is what sets it and the final current is right. The two columns before the "
+        "residual are the test of what the number means, and the first explanation tried was wrong: "
+        "the fit is nowhere near the incremental inductance at the current it reached, %.2fx there "
+        "against the fit's %.2fx - it lands on the static inductance at that current instead, %.2fx "
+        "against %.2fx, within a couple of percent. So an autotune that steps to nine tenths of the "
+        "knee hands back a winding whose inductance is nine times what the voltage equation was "
+        "integrating at the top of the step, and a loop designed on it is designed for the wrong "
+        "plant. The residual is the warning the fit gives you: %.0f mA against %.1f mA on the linear "
+        "winding, and nothing in the R and L it returns tells you which case you are in."
+        % (min(r["l_ratio"] for r in lin), max(r["l_ratio"] for r in lin),
+           min(r["r_ohm"] / r["r_true_ohm"] for r in lin),
+           max(r["r_ohm"] / r["r_true_ohm"] for r in lin), 1000.0 * lin_resid,
+           best["l_ratio"], best["knee_a"], worst["l_ratio"],
+           100.0 * (1.0 - worst["l_ratio"]), worst["l_incremental_ratio"], worst["l_ratio"],
+           worst["l_static_ratio"], worst["l_ratio"],
+           1000.0 * max(r["resid_rms_a"] for r in deep), 1000.0 * lin_resid), width=92))
+    return "\n".join(out)
 
 
 #: bus errors to visit, as a fraction of the voltage the drive believes it applied

@@ -588,6 +588,13 @@ def cmd_autotune(args):
             return rep
         print(autotune.bus_error_markdown(rep))
         return rep
+    if getattr(args, "sat_fit", False):
+        rows = autotune.saturation_rows(motor_mod.get(args.motors[0]))
+        if args.json:
+            print(json.dumps(rows, indent=1))
+            return rows
+        print(autotune.saturation_markdown(rows))
+        return rows
     if args.we_hz:
         rows = []
         for name in args.motors:
@@ -951,6 +958,8 @@ def build_parser():
                          "instead of the full report; 0 is standstill")
     at.add_argument("--bus-error-sweep", action="store_true",
                     help="measure what a wrong bus voltage does to the R and L the fit reads back")
+    at.add_argument("--sat-fit", action="store_true",
+                    help="fit a recording made on a saturating winding: what the R and L come back as")
     at.add_argument("--json", action="store_true")
     at.set_defaults(func=cmd_autotune)
 

@@ -1755,6 +1755,59 @@ The caveat is the one that applies to every number in this section. The recordin
 coupled model that is then fitted to it, so these errors are a floor, not an accuracy claim: a real
 winding at 1400 Hz has saturation, eddy currents and a temperature gradient that this model does not.
 
+## What that fit returns when the winding saturates
+
+The Limits say the autotune recording is synthetic and that saturation is absent from it. It is in
+now, and the fit is unchanged: the recording is made with the plant `sim` integrates, where the flux is
+`L0 i / (1 + (i/i_knee)^2)` and the inductance the voltage equation sees is its slope, and then the same
+R-and-L fit reads it back. The question is not whether the fit works - it is what number a drive gets
+when the winding it stepped is not linear.
+
+```bash
+python3 -m focsim autotune --sat-fit --motors 5065-hub
+```
+
+| knee | step, of the knee | voltage | current reached | R from the fit | against R | L from the fit | against L0 | the static L there | the incremental L there | the fit's residual |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| none | 0.25 | 0.12 V | 2.49 A | 0.0500 ohm | 1.000x | 119.9 uH | 0.999x | 1.000x | 1.000x | 0.7 mA |
+| none | 0.50 | 0.25 V | 4.99 A | 0.0500 ohm | 1.000x | 119.9 uH | 0.999x | 1.000x | 1.000x | 0.7 mA |
+| none | 0.75 | 0.38 V | 7.48 A | 0.0500 ohm | 1.000x | 119.9 uH | 0.999x | 1.000x | 1.000x | 0.7 mA |
+| none | 0.90 | 0.45 V | 8.98 A | 0.0500 ohm | 1.000x | 119.9 uH | 1.000x | 1.000x | 1.000x | 0.7 mA |
+| 10 A | 0.25 | 0.12 V | 2.50 A | 0.0498 ohm | 0.995x | 113.8 uH | 0.949x | 0.941x | 0.831x | 8.9 mA |
+| 10 A | 0.50 | 0.25 V | 5.00 A | 0.0494 ohm | 0.988x | 96.9 uH | 0.807x | 0.800x | 0.480x | 74.1 mA |
+| 10 A | 0.75 | 0.38 V | 7.50 A | 0.0493 ohm | 0.986x | 75.6 uH | 0.630x | 0.640x | 0.179x | 237.7 mA |
+| 10 A | 0.90 | 0.45 V | 9.00 A | 0.0494 ohm | 0.987x | 63.9 uH | 0.532x | 0.553x | 0.058x | 385.7 mA |
+| 20 A | 0.25 | 0.25 V | 5.00 A | 0.0498 ohm | 0.995x | 113.8 uH | 0.949x | 0.941x | 0.831x | 17.9 mA |
+| 20 A | 0.50 | 0.50 V | 10.00 A | 0.0494 ohm | 0.988x | 96.9 uH | 0.807x | 0.800x | 0.480x | 148.2 mA |
+| 20 A | 0.75 | 0.75 V | 15.00 A | 0.0493 ohm | 0.986x | 75.6 uH | 0.630x | 0.640x | 0.179x | 475.4 mA |
+| 20 A | 0.90 | 0.90 V | 18.00 A | 0.0493 ohm | 0.987x | 63.9 uH | 0.532x | 0.552x | 0.058x | 771.0 mA |
+| 40 A | 0.25 | 0.50 V | 9.99 A | 0.0498 ohm | 0.995x | 113.8 uH | 0.949x | 0.941x | 0.831x | 35.8 mA |
+| 40 A | 0.50 | 1.00 V | 20.00 A | 0.0494 ohm | 0.988x | 96.9 uH | 0.807x | 0.800x | 0.480x | 296.2 mA |
+| 40 A | 0.75 | 1.50 V | 30.00 A | 0.0493 ohm | 0.986x | 75.6 uH | 0.630x | 0.640x | 0.179x | 950.8 mA |
+| 40 A | 0.90 | 1.80 V | 36.00 A | 0.0493 ohm | 0.987x | 63.9 uH | 0.532x | 0.552x | 0.058x | 1542.2 mA |
+
+The control is the top block: on the linear winding the fit returns 0.999 to 1.000 of L0 and
+1.000 to 1.000 of R whatever the step size is, with a residual of 0.7 mA, so a step size
+that moves the answer is the saturation and not the fit. Against a knee the L it returns
+falls with the step: 0.95x L0 at a quarter of a 20 A knee and 0.53x at nine tenths of it,
+which is 47% low. R barely moves - it comes back within 1.5% of the truth in every row,
+because the final current is what sets it and the final current is right. The two columns
+before the residual are the test of what the number means, and the first explanation tried
+was wrong: the fit is nowhere near the incremental inductance at the current it reached,
+0.06x there against the fit's 0.53x - it lands on the static inductance at that current
+instead, 0.55x against 0.53x, within a couple of percent. So an autotune that steps to nine
+tenths of the knee hands back a winding whose inductance is nine times what the voltage
+equation was integrating at the top of the step, and a loop designed on it is designed for
+the wrong plant. The residual is the warning the fit gives you: 1542 mA against 0.7 mA on
+the linear winding, and nothing in the R and L it returns tells you which case you are in.
+
+The step is set as the voltage that would give the same fraction of the knee on a linear winding, and
+every knee gives the same row shape because the plant is scale-free in the current over the knee - so
+the 10 A, 20 A and 40 A blocks are the same experiment at three sizes, which is the check that the
+table is not hiding a knee in the answer. The control is the linear winding at the top: same steps, and
+the fit returns R and L to three figures whatever the step size is.
+
+
 ## Reproduce it
 
 ```bash
@@ -1811,7 +1864,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 413 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 419 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2484,8 +2537,12 @@ over and there is almost no inductance left to oppose the voltage. That is the s
   match. The analytic margins in this README are continuous-time and are optimistic by however much
   the switching ratio costs.
 - **The autotune recording is synthetic.** It is made by the same first-order model that is then
-  fitted to it, so the errors in that section are a floor, not an accuracy claim for a real winding:
-  saturation, temperature and a d axis are all absent from the recording.
+  fitted to it, so the errors in that section are a floor, not an accuracy claim for a real winding.
+  Saturation is in it now (`autotune --sat-fit`, the section above), and it is the one omission that
+  changes the answer rather than the accuracy: the fit returns the *static* inductance at the current
+  the step reached, 0.53x L0 at nine tenths of the knee where the voltage equation was integrating
+  0.06x, so a loop designed on that number is designed for a winding nine times less inductive than
+  the one it is running in. Temperature and a d axis are still absent from the recording.
 - **The fit trusts the commanded voltage.** It divides by the voltage the drive thinks it applied.
   A bus 5% above that reads as 4.7% low resistance, measured (`autotune --bus-error-sweep`), and the
   inductance comes back low by the same fraction, so the fit still looks self-consistent.
