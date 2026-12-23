@@ -897,6 +897,17 @@ def build_parser():
     en.add_argument("--json", action="store_true")
     en.set_defaults(func=cmd_encoder)
 
+    sat = sub.add_parser("saturation",
+                         help="the loop a fixed tuning becomes when the winding saturates")
+    sat.add_argument("--motor", default="5065-hub", choices=sorted(motor_mod.EXAMPLES))
+    sat.add_argument("--bandwidth", type=float, default=700.0, help="the loop's design bandwidth, Hz")
+    sat.add_argument("--currents", type=float, nargs="+", default=[0.0, 5.0, 10.0, 20.0, 40.0],
+                     help="currents to evaluate the loop at, A")
+    sat.add_argument("--i-sat", type=float, default=20.0,
+                     help="the current at which L has fallen to half, A")
+    sat.add_argument("--json", action="store_true")
+    sat.set_defaults(func=cmd_saturation)
+
     ob = sub.add_parser("observer", help="a tracking observer against the differenced speed estimate")
     ob.add_argument("--bandwidths", type=float, nargs="+", default=[20.0, 50.0, 100.0, 200.0])
     ob.set_defaults(func=cmd_observer)
@@ -1083,6 +1094,19 @@ def cmd_interpolate(args):
         return rep
     print(encoder.interpolation_markdown(rep))
     return rep
+
+
+def cmd_saturation(args):
+    """What the same tuning becomes once the winding saturates: a loop that was never designed."""
+    from . import loops
+    m = motor_mod.get(args.motor)
+    rows = loops.saturation_rows(m, bandwidth_hz=args.bandwidth, currents=tuple(args.currents),
+                                 i_sat_a=args.i_sat, delay_s=DELAY_SAMPLES / FSW_HZ)
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return rows
+    print(loops.saturation_markdown(rows, bandwidth_hz=args.bandwidth, i_sat_a=args.i_sat))
+    return rows
 
 
 def cmd_observer(args):

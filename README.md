@@ -1811,7 +1811,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 402 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 408 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2247,6 +2247,49 @@ At 2 kHz the same unlimited step reaches 18.26 A - three and a half times the ra
 limit holds it at 5.19 A. So on a loop fast enough to be worth worrying about, the reference limiter
 is not a refinement of the current limit, it is the thing that makes the current limit true.
 
+## The loop a tuning becomes when the winding saturates
+
+The Limits say the model is linear and that "a real motor at high current has a different inductance
+than the one you typed in". The field-weakening model already has the shape - `L = L0 / (1 + |i|/i_sat)`,
+so the flux approaches `L0 i_sat` rather than growing with current - and what a current controller
+drives is not that inductance but the incremental one:
+
+```
+v = R i + d(L i)/dt = R i + (L + i dL/di) di/dt
+L + i dL/di = L0 / (1 + |i|/i_sat)^2
+```
+
+At the knee the static inductance is half the unsaturated value and the incremental one a quarter of
+it. The gains were designed as `Kp = L0 wc` and `Ki = R wc` against the unsaturated value, so the
+plant is the only thing that moves when the current does.
+
+```bash
+python3 -m focsim saturation
+```
+```
+| current | static L | incremental L | crossover | phase margin |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 A | 120.0 uH | 120.0 uH | 700 Hz | 64.8 deg |
+| 5 A | 96.0 uH | 76.8 uH | 1091 Hz | 52.7 deg |
+| 10 A | 80.0 uH | 53.3 uH | 1569 Hz | 36.5 deg |
+| 20 A | 60.0 uH | 30.0 uH | 2788 Hz | -6.3 deg |
+| 40 A | 40.0 uH | 13.3 uH | 6272 Hz | -131.0 deg |
+
+A loop designed at 700 Hz on the unsaturated winding is a 700 Hz loop with 65 degrees of
+margin at no current, and at the 20 A knee - where the static inductance is half and the
+incremental one a quarter - it is a 2788 Hz loop with -6 degrees. The gains did not move;
+the plant did. That is what the Limits mean by a different inductance at high current: a
+tuning is only the loop it was designed against, and the current that saturates the iron is
+the current a drive spends its time at.
+```
+
+A loop designed at 700 Hz with 65 degrees of margin at no current is 2788 Hz with -6 degrees at the
+20 A knee: unstable, with the gains untouched. Nothing about the tuning changed and nothing about the
+design procedure was wrong - it was answered against a plant that only exists at low current, and a
+drive spends its time at the current that saturates the iron. The margin is gone by 20 A and the loop
+is inverted well before that, so a gain schedule or a saturation-aware design is not a refinement here
+but the difference between a loop and an oscillator.
+
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
@@ -2258,7 +2301,7 @@ is not a refinement of the current limit, it is the thing that makes the current
   section above: on the small servo the rail stops a field-weakening point existing at 200 Hz before the
   winding stops it being held, so a thermal limit on id never binds there - but the winding itself is
   the real limit at any speed, 3.77 A for ever at 120 C against the 5 A it is rated for.
-- **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. A real motor at high current has a different inductance than the one you typed in.
+- **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. What is still absent is the same thing inside the simulation itself - the integrator still runs the linear plant, so a step into saturation is not in any of the tables above.
 - **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
   transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
   the resolution of the bridge and not its switching, and the ripple current inside a period is

@@ -1532,6 +1532,27 @@ check("the README quotes the reference-limit table",
       all(line in _text for line in sim.reference_limit_markdown(_rl).splitlines()
           if line.startswith("|")))
 
+# --- saturation: the loop a tuning becomes when the iron saturates ---------------------------
+_sat = loops.saturation_rows(motor_mod.get("5065-hub"), bandwidth_hz=700.0, i_sat_a=20.0)
+check("the incremental inductance is the unsaturated value at no current",
+      abs(loops.incremental_inductance_uh(120.0, 0.0, 20.0) - 120.0) < 1e-12)
+check("and a quarter of it at the knee, where the static inductance is half",
+      abs(loops.incremental_inductance_uh(120.0, 20.0, 20.0) - 30.0) < 1e-12
+      and abs(120.0 / (1.0 + 20.0 / 20.0) - 60.0) < 1e-12)
+check("the loop designed at 700 Hz crosses over at 700 Hz when the winding is unsaturated",
+      abs(_sat[0]["crossover_hz"] - 700.0) < 1.0, _sat[0]["crossover_hz"])
+check("the crossover rises and the margin falls, monotonically, as the iron saturates",
+      all(b["crossover_hz"] > a["crossover_hz"] and b["margin_deg"] < a["margin_deg"]
+          for a, b in zip(_sat, _sat[1:])),
+      [(round(r["crossover_hz"]), round(r["margin_deg"], 1)) for r in _sat])
+check("and the loop at the knee has no margin left at all",
+      [r for r in _sat if r["current_a"] == 20.0][0]["margin_deg"] < 0.0)
+_focsim_readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   "README.md"), encoding="utf-8").read()
+check("the README quotes the saturation table, row for row",
+      all(line in _focsim_readme
+          for line in loops.saturation_markdown(_sat).splitlines() if line.startswith("|")))
+
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))

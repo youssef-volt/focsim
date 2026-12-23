@@ -169,3 +169,101 @@ def closed_loop_bandwidth(tf, f_min=0.5, f_max=100000.0, points=6000, drop_db=-3
         else:
             break
     return best
+
+
+def incremental_inductance_uh(l0_uh: float, i_a: float, i_sat_a: float) -> float:
+    """The inductance the loop sees when the current moves, not the one the current sits at.
+
+    The field-weakening model uses ``L = L0 / (1 + |i| / i_sat)``, so the flux ``L i`` approaches
+    ``L0 i_sat`` instead of growing. What a current controller drives is the *incremental* value,
+
+        v = R i + d(L i)/dt = R i + (L + i dL/di) di/dt
+
+    and for that shape ``L + i dL/di = L0 / (1 + |i|/i_sat)^2`` - the static inductance at the knee is
+    half the unsaturated one and the incremental is a quarter of it. A loop tuned on ``L0`` is
+    therefore tuned on a plant that is four times slower than the one it drives at the knee, and the
+    error is in the direction that costs phase margin rather than bandwidth.
+    """
+    if i_sat_a <= 0.0:
+        raise ValueError("a saturation current is positive")
+    x = abs(i_a) / i_sat_a
+    return l0_uh / (1.0 + x) ** 2
+
+
+def loop_margins(motor, Kp, Ki, delay_s=0.0):
+    """Crossover and phase margin of the current loop: where |C P| = 1, and what the phase is there.
+
+    Bisection on the magnitude, which is monotone in frequency for this loop, then the phase of the
+    same function at the crossing. The delay is the transport delay the loop actually runs with, so
+    the margin is the one a bench would measure rather than the one the plant alone would give.
+    """
+    import cmath
+    import math
+
+    def mag(w):
+        return abs(current_loop(motor, Kp, Ki, 1j * w, delay_s=delay_s))
+
+    lo, hi = 1.0, 1.0e7
+    if mag(hi) > 1.0:
+        return float("nan"), float("nan")
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if mag(mid) > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    wc = 0.5 * (lo + hi)
+    phase = cmath.phase(current_loop(motor, Kp, Ki, 1j * wc, delay_s=delay_s))
+    # wrapped to (-180, 180]: a loop that has crossed -180 once is unstable and the margin is
+    # negative, not 353 degrees, which is what an unwrapped phase reports
+    margin = (180.0 + math.degrees(phase) + 180.0) % 360.0 - 180.0
+    return wc / (2.0 * math.pi), margin
+
+
+#: currents the saturation table walks, A, and the knee it assumes for the 5065's winding
+SATURATION_CURRENTS = (0.0, 5.0, 10.0, 20.0, 40.0)
+
+
+def saturation_rows(motor, bandwidth_hz=700.0, currents=SATURATION_CURRENTS, i_sat_a=20.0,
+                    delay_s=2.0 / 20000.0):
+    """The loop a fixed tuning becomes once the winding saturates, which is a different loop.
+
+    The Limits say the model is linear and that a real motor at high current has a different
+    inductance than the one that was typed in. The field-weakening model already has the shape; this
+    asks what it does to the current loop that was tuned on the unsaturated value. The gains are
+    ``Kp = L0 wc`` and ``Ki = R wc``, fixed, and the plant is the incremental inductance at each
+    current, so the only thing moving is the plant.
+    """
+    pi = current_pi(motor, bandwidth_hz)
+    rows = []
+    for i in currents:
+        l_inc = incremental_inductance_uh(motor["L_uh"], i, i_sat_a)
+        plant = dict(motor, L=l_inc * 1e-6)
+        fc, margin = loop_margins(plant, pi["Kp"], pi["Ki"], delay_s)
+        rows.append({"current_a": i, "static_uh": motor["L_uh"] / (1.0 + i / i_sat_a),
+                     "incremental_uh": l_inc, "crossover_hz": fc, "margin_deg": margin})
+    return rows
+
+
+def saturation_markdown(rows, bandwidth_hz=700.0, i_sat_a=20.0) -> str:
+    import textwrap
+    out = ["| current | static L | incremental L | crossover | phase margin |",
+           "| ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.0f A | %.1f uH | %.1f uH | %.0f Hz | %.1f deg |" % (
+            r["current_a"], r["static_uh"], r["incremental_uh"], r["crossover_hz"],
+            r["margin_deg"]))
+    out.append("")
+    first = rows[0]
+    knee = [r for r in rows if abs(r["current_a"] - i_sat_a) < 1e-9]
+    knee = knee[0] if knee else rows[-1]
+    out.append(textwrap.fill(
+        "A loop designed at %.0f Hz on the unsaturated winding is a %.0f Hz loop with %.0f degrees "
+        "of margin at no current, and at the %.0f A knee - where the static inductance is half and "
+        "the incremental one a quarter - it is a %.0f Hz loop with %.0f degrees. The gains did not "
+        "move; the plant did. That is what the Limits mean by a different inductance at high "
+        "current: a tuning is only the loop it was designed against, and the current that saturates "
+        "the iron is the current a drive spends its time at." % (
+            bandwidth_hz, first["crossover_hz"], first["margin_deg"], i_sat_a,
+            knee["crossover_hz"], knee["margin_deg"]), width=92))
+    return "\n".join(out)
