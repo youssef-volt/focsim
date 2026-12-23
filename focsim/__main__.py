@@ -908,6 +908,14 @@ def build_parser():
     sat.add_argument("--json", action="store_true")
     sat.set_defaults(func=cmd_saturation)
 
+    sa2 = sub.add_parser("saturated",
+                         help="the same current step with the winding's saturation inside the plant")
+    sa2.add_argument("--motor", default="5065-hub", choices=sorted(motor_mod.EXAMPLES))
+    sa2.add_argument("--bandwidth", type=float, default=700.0, help="the loop's design bandwidth, Hz")
+    sa2.add_argument("--t-end", type=float, default=0.01, help="simulated time, s")
+    sa2.add_argument("--json", action="store_true")
+    sa2.set_defaults(func=cmd_saturated)
+
     ob = sub.add_parser("observer", help="a tracking observer against the differenced speed estimate")
     ob.add_argument("--bandwidths", type=float, nargs="+", default=[20.0, 50.0, 100.0, 200.0])
     ob.set_defaults(func=cmd_observer)
@@ -1107,6 +1115,15 @@ def cmd_saturation(args):
         return rows
     print(loops.saturation_markdown(rows, bandwidth_hz=args.bandwidth, i_sat_a=args.i_sat))
     return rows
+
+
+def cmd_saturated(args):
+    m = motor_mod.get(args.motor)
+    rows = sim.saturated_step_rows(m, args.bandwidth, t_end=args.t_end)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        print(sim.saturated_step_markdown(rows, args.bandwidth))
 
 
 def cmd_observer(args):

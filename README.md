@@ -1811,7 +1811,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 408 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 413 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2290,6 +2290,50 @@ drive spends its time at the current that saturates the iron. The margin is gone
 is inverted well before that, so a gain schedule or a saturation-aware design is not a refinement here
 but the difference between a loop and an oscillator.
 
+## The same saturation inside the simulation, where it stops being an estimate
+
+The section above asked the question about the loop; the Limits said the simulation itself still
+integrated the linear plant, so a step into saturation was in no table. `i_knee_a` puts the winding's
+flux curve inside the plant - the inductance the voltage equation integrates is the incremental one,
+the slope of `L0 i / (1 + (i/i_knee)^2)` - and the gains are still the ones the linear winding designed.
+
+```bash
+python3 -m focsim saturated
+```
+```
+| knee, where L has fallen to half | reference | peak current | overshoot | final | what the loop does |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| linear | 5 A | 5.400 A | 8% | 5.000 A | settles |
+| linear | 15 A | 16.201 A | 8% | 15.000 A | settles |
+| 40 A | 5 A | 5.460 A | 9% | 5.000 A | settles |
+| 40 A | 15 A | 18.671 A | 24% | 14.996 A | settles |
+| 20 A | 5 A | 5.687 A | 14% | 4.999 A | settles |
+| 20 A | 10 A | 16.702 A | 67% | 9.996 A | settles |
+| 20 A | 15 A | 548.399 A | 3556% | 548.308 A | runs away |
+| 10 A | 5 A | 8.351 A | 67% | 4.998 A | settles |
+| 10 A | 10 A | 551.277 A | 5413% | -335.188 A | runs away |
+
+On the linear winding the step overshoots by 8% at every reference, which is the control: a
+linear plant's step response is the same shape whatever the reference is, and the rows have
+to reproduce that before the rest of the table means anything. Put the winding's knee inside
+the plant and the shape moves with the reference: at a 40 A knee a 15 A step still settles
+at 24%, and a 10 A step at a 20 A knee - the current at which the static inductance is half
+and the incremental one a quarter - is 67% overshoot and barely a loop at all. Beyond that
+the loop does not fail gracefully: 2 of the 7 saturating rows do not settle, the current
+running away to hundreds of amps, because the flux curve this model uses turns over at the
+knee and a current past it has almost no inductance left to oppose the voltage. That is the
+same verdict the static analysis reached from the phase margin - 2788 Hz and -6 degrees at
+the knee - arriving as a simulation instead of an estimate, and it is why the tuning that is
+right at 5 A is not the tuning for the current the iron saturates at.
+```
+
+The `linear` rows are the control: the same 8% overshoot at 5 A and at 15 A, because a linear plant's
+step response does not care what the reference is, and the model has to reproduce that before the rest
+of the table means anything. Put the knee in and the shape moves with the reference, and at a 20 A knee
+a 15 A step does not settle at all: the current runs away, because past the knee this flux curve turns
+over and there is almost no inductance left to oppose the voltage. That is the static analysis' verdict -
+2788 Hz and -6 degrees at the knee - arriving as a simulation rather than an estimate.
+
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
@@ -2301,7 +2345,7 @@ but the difference between a loop and an oscillator.
   section above: on the small servo the rail stops a field-weakening point existing at 200 Hz before the
   winding stops it being held, so a thermal limit on id never binds there - but the winding itself is
   the real limit at any speed, 3.77 A for ever at 120 C against the 5 A it is rated for.
-- **Linear dq model only.** The plant the simulation integrates neither saturates nor heats: one inductance at every current and one resistance at every temperature. What does have a temperature is the bridge's devices (`t_junction_c`) and the winding, through `winding`'s lumped model and `thermal-estimate`'s read-back - neither of which changes the plant the integrator runs. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. What is still absent is the same thing inside the simulation itself - the integrator still runs the linear plant, so a step into saturation is not in any of the tables above.
+- **Linear dq model only.** The plant the simulation integrates does not heat: one resistance at every temperature, and the inductance is one value unless `i_knee_a` is set. What does have a temperature is the bridge's devices (`t_junction_c`) and the winding, through `winding`'s lumped model and `thermal-estimate`'s read-back - neither of which changes the plant the integrator runs. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. The saturation is inside the simulation now (`i_knee_a`, `sim.saturated_step_rows`, the section below): the plant integrates the incremental inductance of `L0 i / (1 + (i/i_knee)^2)`, and the step that overshoots by 8% on the linear winding overshoots by 67% at 10 A on a 20 A knee and does not settle at 15 A at all. What is still absent is a measured iron curve: the knee is a number you set, and this shape turns over at it, so a current past the knee runs away rather than finding the real curve's floor.
 - **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
   transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
   the resolution of the bridge and not its switching, and the ripple current inside a period is

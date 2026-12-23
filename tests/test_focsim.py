@@ -1553,6 +1553,27 @@ check("the README quotes the saturation table, row for row",
       all(line in _focsim_readme
           for line in loops.saturation_markdown(_sat).splitlines() if line.startswith("|")))
 
+# 100. the saturating plant: the control is the linear one, and the runaway is a runaway
+_sat_rows = sim.saturated_step_rows(motor_mod.get("5065-hub"), 700.0)
+_linear = [r for r in _sat_rows if r["knee_a"] is None]
+check("the linear rows of the saturated sweep overshoot by the same percentage at every reference",
+      len({round(r["overshoot_pct"], 6) for r in _linear}) == 1,
+      [round(r["overshoot_pct"], 3) for r in _linear])
+check("and a knee of None is the linear plant the rest of the module integrates, to the last digit",
+      all(abs(r["peak_a"] - max(x["i"] for x in sim.sim_current_step(
+              motor_mod.get("5065-hub"), 700.0, i_ref=r["i_ref"], t_end=0.01)["trace"])) < 1e-12
+          for r in _linear),
+      [round(r["peak_a"], 6) for r in _linear])
+check("the overshoot grows with the reference once the knee is inside the plant",
+      [r["overshoot_pct"] for r in _sat_rows if r["knee_a"] == 20.0]
+      == sorted(r["overshoot_pct"] for r in _sat_rows if r["knee_a"] == 20.0),
+      [round(r["overshoot_pct"], 1) for r in _sat_rows if r["knee_a"] == 20.0])
+check("and at least one saturating row does not settle at all, which is the runaway the section claims",
+      any(not r["settled"] for r in _sat_rows if r["knee_a"] is not None),
+      [(r["knee_a"], r["i_ref"], round(r["final_a"], 1)) for r in _sat_rows if not r["settled"]])
+check("the README quotes the saturated table and the paragraph that reads it",
+      sim.saturated_step_markdown(_sat_rows) in readme)
+
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))

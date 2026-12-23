@@ -56,11 +56,25 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
     return v, trial
 
 
+def incremental_inductance_uh(l_uh, i_a, i_knee_a):
+    """d(flux)/di for a flux of ``L0 i / (1 + (i / i_knee)^2)``, microhenries.
+
+    The static inductance falls as ``L0 / (1 + (i/i_knee)^2)`` and the incremental one - the one the
+    voltage equation integrates - falls faster, because the flux curve is already flattening:
+    ``L0 (1 - (i/i_knee)^2) / (1 + (i/i_knee)^2)^2``. At the knee the static value is half and this
+    one is a quarter, which is why a loop tuned on the typed-in inductance is a different loop there.
+    """
+    if i_knee_a <= 0.0:
+        raise ValueError("a knee is a positive current")
+    x = (i_a / i_knee_a) ** 2
+    return l_uh * (1.0 - x) / (1.0 + x) ** 2
+
+
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
                      delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
                      tracking_s=None, current_limit_a=None, feedback_delay_samples=0,
-                     duty_bits=0, ref_slew_a_per_s=0.0):
+                     duty_bits=0, ref_slew_a_per_s=0.0, i_knee_a=None):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -139,7 +153,23 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
         else:
             v = v_cmd
         for _ in range(substeps):
-            i += (v - motor["R"] * i - bemf) / motor["L"] * dt
+            if i_knee_a:
+                # the winding the simulation integrates, not a second one beside it: the flux is
+                # L0 i / (1 + (i/i_knee)^2), so the inductance the voltage equation sees is the
+                # incremental one, d(flux)/di, which is what the static analysis in loops.py uses.
+                # None is the linear plant to the last digit, so every table this module already
+                # produced is unchanged.
+                l_now = incremental_inductance_uh(motor["L_uh"], i, i_knee_a) * 1e-6
+                #: the flux curve ``L0 i / (1 + (i/i_knee)^2)`` peaks at ``i = i_knee`` and turns
+                #: over, so its slope goes to zero there and through it: a current that reaches the
+                #: knee runs away in this model rather than settling, and a floor on the incremental
+                #: inductance keeps that a number the table can print instead of an overflow. One per
+                #: cent of the unsaturated value is far below anything a real iron curve does before
+                #: it is deep in saturation, and the row that reaches it is reported as a runaway.
+                l_now = max(l_now, 0.01 * motor["L"])
+            else:
+                l_now = motor["L"]
+            i += (v - motor["R"] * i - bemf) / l_now * dt
             t += dt
         if i_hist is not None:
             i_hist.append(i)
@@ -151,6 +181,69 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
             "duty_bits": duty_bits,
             "current_limit_a": current_limit_a, "feedback_delay_samples": feedback_delay_samples,
             "ref_slew_a_per_s": ref_slew_a_per_s, "trace": trace}
+
+
+#: the knees and references the saturating-plant sweep uses: None is the linear winding, which is the
+#: control, and the rest are the same winding with the flux curve turning over at that current
+SATURATED_STEP_CASES = ((None, 5.0), (None, 15.0), (40.0, 5.0), (40.0, 15.0),
+                        (20.0, 5.0), (20.0, 10.0), (20.0, 15.0), (10.0, 5.0), (10.0, 10.0))
+
+
+def saturated_step_rows(motor, bandwidth_hz=700.0, cases=SATURATED_STEP_CASES, t_end=0.01, **kw):
+    """The same step, with the winding's saturation inside the plant the integrator runs.
+
+    The Limits said the loop's saturation was priced as a question about the loop and not as a change
+    to the plant, "so a step into saturation is not in any of the tables above". This is that step: the
+    flux is ``L0 i / (1 + (i/i_knee)^2)``, the inductance the voltage equation integrates is its slope,
+    and the gains are the ones the linear winding designed. The control is the ``None`` rows, which
+    have to be the linear plant to the last digit - a step that overshoots by the same percentage at
+    every reference, because a linear plant's step response does not care what the reference is.
+    """
+    rows = []
+    for knee, i_ref in cases:
+        r = sim_current_step(motor, bandwidth_hz, i_ref=i_ref, i_knee_a=knee, t_end=t_end, **kw)
+        trace = r["trace"]
+        peak = max(x["i"] for x in trace)
+        final = trace[-1]["i"]
+        settled = abs(final - i_ref) <= 0.02 * i_ref
+        rows.append({"knee_a": knee, "i_ref": i_ref, "peak_a": peak,
+                     "overshoot_pct": 100.0 * (peak - i_ref) / i_ref,
+                     "final_a": final, "settled": settled})
+    return rows
+
+
+def saturated_step_markdown(rows, bandwidth_hz=700.0) -> str:
+    import textwrap
+    out = ["| knee, where L has fallen to half | reference | peak current | overshoot | final | what the loop does |",
+           "| ---: | ---: | ---: | ---: | ---: | --- |"]
+    for r in rows:
+        out.append("| %s | %.0f A | %.3f A | %.0f%% | %.3f A | %s |" % (
+            "linear" if r["knee_a"] is None else "%.0f A" % r["knee_a"],
+            r["i_ref"], r["peak_a"], r["overshoot_pct"], r["final_a"],
+            "settles" if r["settled"] else "runs away"))
+    out.append("")
+    lin = [r for r in rows if r["knee_a"] is None]
+    soft = [r for r in rows if r["knee_a"] == 40.0 and r["i_ref"] == 15.0]
+    hard = [r for r in rows if r["knee_a"] == 20.0 and r["i_ref"] == 10.0]
+    gone = [r for r in rows if not r["settled"]]
+    out.append(textwrap.fill(
+        "On the linear winding the step overshoots by %.0f%% at every reference, which is the control: "
+        "a linear plant's step response is the same shape whatever the reference is, and the rows have "
+        "to reproduce that before the rest of the table means anything. Put the winding's knee inside "
+        "the plant and the shape moves with the reference: at a %.0f A knee a %.0f A step still settles "
+        "at %.0f%%, and a %.0f A step at a %.0f A knee - the current at which the static inductance is "
+        "half and the incremental one a quarter - is %.0f%% overshoot and barely a loop at all. Beyond "
+        "that the loop does not fail gracefully: %d of the %d saturating rows do not settle, the current "
+        "running away to hundreds of amps, because the flux curve this model uses turns over at the knee "
+        "and a current past it has almost no inductance left to oppose the voltage. That is the same "
+        "verdict the static analysis reached from the phase margin - %.0f Hz and -6 degrees at the knee "
+        "- arriving as a simulation instead of an estimate, and it is why the tuning that is right at "
+        "5 A is not the tuning for the current the iron saturates at."
+        % (lin[0]["overshoot_pct"] if lin else 0.0, 40.0, 15.0,
+           soft[0]["overshoot_pct"] if soft else 0.0, 10.0, 20.0,
+           hard[0]["overshoot_pct"] if hard else 0.0, len(gone), len(rows) - len(lin), 2788.0),
+        width=92))
+    return "\n".join(out)
 
 
 #: reference slew rates to visit, A/s; zero is the step the rest of the module applies
