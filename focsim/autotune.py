@@ -292,9 +292,10 @@ def saturation_markdown(rows, motor_name="5065-hub") -> str:
            "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in rows:
         knee = "none" if r["knee_a"] is None else "%.0f A" % r["knee_a"]
-        out.append("| %s | %.2f | %.2f V | %.2f A | %.4f ohm | %.3fx | %.1f uH | %.3fx | %.3fx "
+        out.append("| %s | %.2f | %.2f V | %.2f A | %.1f mohm | %.3fx | %.1f uH | %.3fx | %.3fx "
                    "| %.3fx | %.1f mA |" % (
-                       knee, r["step_fraction"], r["v_step_v"], r["i_end_a"], r["r_ohm"],
+                       knee, r["step_fraction"], r["v_step_v"], r["i_end_a"],
+                       1000.0 * r["r_ohm"],
                        r["r_ohm"] / r["r_true_ohm"], r["l_uh"], r["l_ratio"],
                        r["l_static_ratio"], r["l_incremental_ratio"], 1000.0 * r["resid_rms_a"]))
     out.append("")
