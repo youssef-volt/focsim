@@ -2301,12 +2301,12 @@ but the difference between a loop and an oscillator.
   section above: on the small servo the rail stops a field-weakening point existing at 200 Hz before the
   winding stops it being held, so a thermal limit on id never binds there - but the winding itself is
   the real limit at any speed, 3.77 A for ever at 120 C against the 5 A it is rated for.
-- **Linear dq model only.** No magnetic saturation, no temperature. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. What is still absent is the same thing inside the simulation itself - the integrator still runs the linear plant, so a step into saturation is not in any of the tables above.
+- **Linear dq model only.** The plant the simulation integrates neither saturates nor heats: one inductance at every current and one resistance at every temperature. What does have a temperature is the bridge's devices (`t_junction_c`) and the winding, through `winding`'s lumped model and `thermal-estimate`'s read-back - neither of which changes the plant the integrator runs. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. What is still absent is the same thing inside the simulation itself - the integrator still runs the linear plant, so a step into saturation is not in any of the tables above.
 - **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
   transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
   the resolution of the bridge and not its switching, and the ripple current inside a period is
   computed in closed form (`sensing --ripple-sweep`) rather than simulated - the loop never sees it.
-  Dead time, device drops and switching noise are still absent. Dead time is the one worth
+  Dead time and the diode's forward drop are in the switching-level model (`focsim switching`) and are what the rest of this bullet is about; switching noise, and anything at the level of a real gate loop's EMI, is still absent. Dead time is the one worth
   explaining, because it looks cheap to add and is not: at the average-value level its effect is a
   voltage that is short by `t_dead * fsw * vbus` in the direction opposing the current, and a PI
   integrator absorbs a constant like that within a few periods. A `sign(i)` term in the
@@ -2337,8 +2337,7 @@ but the difference between a loop and an oscillator.
   27 C through 1 K/W and 49 C through 10 K/W, so the 125 C column is a bound rather than a
   temperature this drive reaches. The resistance itself is assumed, like every other device
   parameter here, and there is no package model to derive it from. Gate drive, the diode's
-  reverse recovery and the switches' capacitance are still absent - except that reverse recovery now
-  has a model of its own (`--rr`): it is a cost of the dead time, not of the load, because in a
+  reverse recovery and the switches' capacitance all have models of their own now, each priced in a section above, and each on assumed rather than measured device numbers; reverse recovery is the newest (`--rr`): it is a cost of the dead time, not of the load, because in a
   synchronous bridge the body diode only conducts while both devices are off, so zero dead time means
   no recovery at all and half a microsecond already stores all of the charge (0.13 W at 20 kHz, 5.5%
   of the bridge, against 0.30 W of diode drop for the same interval, and 0.26 W and 8.2% at 40 kHz).
