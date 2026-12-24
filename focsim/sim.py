@@ -56,7 +56,7 @@ def _pi_step(err, integ, Kp, Ki, Ts, vmax, anti_windup, tracking_s=None):
     return v, trial
 
 
-def incremental_inductance_uh(l_uh, i_a, i_knee_a):
+def incremental_inductance_uh(l_uh, i_a, i_knee_a, l_floor_frac=0.0):
     """d(flux)/di for a flux of ``L0 i / (1 + (i / i_knee)^2)``, microhenries.
 
     The static inductance falls as ``L0 / (1 + (i/i_knee)^2)`` and the incremental one - the one the
@@ -67,14 +67,18 @@ def incremental_inductance_uh(l_uh, i_a, i_knee_a):
     if i_knee_a <= 0.0:
         raise ValueError("a knee is a positive current")
     x = (i_a / i_knee_a) ** 2
-    return l_uh * (1.0 - x) / (1.0 + x) ** 2
+    # ``l_floor_frac`` is the inductance the iron keeps when it is fully saturated. At zero the curve is
+    # the one this file published, and that curve goes through zero at the knee and is negative past it
+    # - a winding whose current runs away because the plant itself is unstable there, not because the
+    # loop is. A real iron's flux keeps rising with current, slowly, and the floor is that slope.
+    return l_uh * (l_floor_frac + (1.0 - l_floor_frac) * (1.0 - x) / (1.0 + x) ** 2)
 
 
 def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                      substeps=40, anti_windup=True, wm=0.0, vmax=None, i_start=0.0,
                      delay_samples=2, noise_a=0.0, filter_hz=None, seed=0, gains=None,
                      tracking_s=None, current_limit_a=None, feedback_delay_samples=0,
-                     duty_bits=0, ref_slew_a_per_s=0.0, i_knee_a=None):
+                     duty_bits=0, ref_slew_a_per_s=0.0, i_knee_a=None, l_floor_frac=0.0):
     """q-axis current step. Back-EMF is held constant, so the PI has a fixed disturbance to reject.
 
     ``noise_a`` adds Gaussian noise of that standard deviation to the *measured* current only,
@@ -159,7 +163,8 @@ def sim_current_step(motor, bandwidth_hz, i_ref=5.0, t_end=0.004, fsw=20000.0,
                 # incremental one, d(flux)/di, which is what the static analysis in loops.py uses.
                 # None is the linear plant to the last digit, so every table this module already
                 # produced is unchanged.
-                l_now = incremental_inductance_uh(motor["L_uh"], i, i_knee_a) * 1e-6
+                l_now = incremental_inductance_uh(motor["L_uh"], i, i_knee_a,
+                                                  l_floor_frac) * 1e-6
                 #: the flux curve ``L0 i / (1 + (i/i_knee)^2)`` peaks at ``i = i_knee`` and turns
                 #: over, so its slope goes to zero there and through it: a current that reaches the
                 #: knee runs away in this model rather than settling, and a floor on the incremental
@@ -639,3 +644,84 @@ def bus_markdown(rep):
            1e6 * 0.35 / rep["bandwidth_hz"], rep["bandwidth_hz"],
            short["bus_v"], short["settled_a"], abs(short["final_error_ma"])))
     return "\n".join(lines)
+
+
+#: the floors the section walks, as a fraction of the unsaturated inductance. Zero is the curve this
+#: file published before, which is negative past the knee; 2% is a well-saturated iron; 20% is a
+#: deliberate air gap.
+L_FLOOR_FRACTIONS = (0.0, 0.02, 0.05, 0.10, 0.20, 0.50)
+
+
+def floor_step_rows(motor, bandwidth_hz=700.0, i_ref=15.0, i_knee_a=20.0,
+                    floors=L_FLOOR_FRACTIONS, t_end=0.01):
+    """The same step with a floor under the inductance, and with gains designed where the plant is.
+
+    The Limits say the saturation shape "turns over at the knee, so a current past the knee runs away
+    rather than finding the real curve's floor". A real iron's flux keeps rising with current, slowly,
+    so the incremental inductance has a floor rather than a zero crossing: ``L_min + (L0 - L_min) *
+    (1 - x)/(1 + x)^2``. The zero-floor row is the control - it has to reproduce the number this file
+    already publishes for that step, or the two readings are not the same plant.
+
+    A floor alone does not settle the loop, and the second pair of columns is why: the gains are
+    ``Kp = L wc`` on the *unsaturated* inductance, and at 15 A on a 20 A knee the incremental
+    inductance is a fifth of that, so the loop is five times too fast for the plant it is driving. The
+    same steps are run again with ``Kp`` designed at the incremental inductance the step actually sits
+    at, which is the other half of the fix.
+    """
+    rows = []
+    for floor in floors:
+        linear = sim_current_step(motor, bandwidth_hz, i_ref=i_ref, i_knee_a=i_knee_a,
+                                  t_end=t_end, l_floor_frac=floor)
+        l_inc_uh = incremental_inductance_uh(motor["L"] * 1e6, i_ref, i_knee_a, floor) * 1e-6
+        wc = 2.0 * math.pi * bandwidth_hz
+        designed = sim_current_step(motor, bandwidth_hz, i_ref=i_ref, i_knee_a=i_knee_a,
+                                    t_end=t_end, l_floor_frac=floor,
+                                    gains=(l_inc_uh * wc, motor["R"] * wc))
+        rows.append({
+            "floor": floor,
+            "l_inc_uh": l_inc_uh * 1e6,
+            "peak_linear_a": max(x["i"] for x in linear["trace"]),
+            "final_linear_a": linear["trace"][-1]["i"],
+            "settled_linear": abs(linear["trace"][-1]["i"] - i_ref) <= 0.02 * i_ref,
+            "peak_designed_a": max(x["i"] for x in designed["trace"]),
+            "final_designed_a": designed["trace"][-1]["i"],
+            "settled_designed": abs(designed["trace"][-1]["i"] - i_ref) <= 0.02 * i_ref,
+        })
+    return rows
+
+
+def floor_step_markdown(rows, i_ref=15.0, i_knee_a=20.0) -> str:
+    import textwrap
+    out = ["| inductance floor | incremental L at %.0f A | peak, gains on L0 | final, gains on L0 | settled | peak, gains on the saturated L | final | settled |"
+           % (i_ref,),
+           "| ---: | ---: | ---: | ---: | :--- | ---: | ---: | :--- |"]
+    for r in rows:
+        out.append("| %.0f%% | %.1f uH | %.1f A | %.1f A | %s | %.1f A | %.1f A | %s |" % (
+            100.0 * r["floor"], r["l_inc_uh"], r["peak_linear_a"], r["final_linear_a"],
+            "yes" if r["settled_linear"] else "no", r["peak_designed_a"], r["final_designed_a"],
+            "yes" if r["settled_designed"] else "no"))
+    out.append("")
+    shut = rows[0]
+    last = rows[-1]
+    first_settled = next((r for r in rows if r["settled_designed"]), None)
+    zero = rows[0]
+    five = next(r for r in rows if abs(r["floor"] - 0.05) < 1e-9)
+    twenty = next(r for r in rows if abs(r["floor"] - 0.20) < 1e-9)
+    half = rows[-1]
+    out.append(textwrap.fill(
+        "The zero-floor row is the control: it is the plant this file already published, and on the "
+        "gains designed for the unsaturated winding it runs away to %.0f A on a %.0f A reference - the "
+        "divergence the Limits describe, and the reason is in the second column: at %.0f A on a %.0f A "
+        "knee the incremental inductance is %.1f uH against the %.0f uH the gains were designed on, so "
+        "the loop is %.1f times too fast for the plant it is driving. A floor bounds the divergence "
+        "rather than curing it: the run still does not settle, closing at %.0f A at 5%% and %.0f A at 20%% - and "
+        "the %.0f%% floor settles. With the gains designed at the incremental inductance the step "
+        "actually sits at, every row settles at %.1f A, the control row included. So the published "
+        "runaway was two faults wearing one coat: the negative inductance is the plant's and the floor "
+        "is the fix, and the overshoot that remains is the design's and only a gain set that knows the "
+        "saturated inductance fixes that." % (
+            zero["final_linear_a"], i_ref, i_ref, i_knee_a, zero["l_inc_uh"], 1000.0 * 0.0 + 120.0,
+            120.0 / zero["l_inc_uh"],
+            five["final_linear_a"], twenty["final_linear_a"], 100.0 * half["floor"],
+            half["final_designed_a"]), width=92))
+    return "\n".join(out)

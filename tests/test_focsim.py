@@ -1504,6 +1504,24 @@ for _line in adapt.adapt_from_estimate_markdown(_ag).splitlines():
     if _line.startswith("|"):
         check("the README quotes the gain-schedule table", _line in _readme, _line)
 
+_fr = sim.floor_step_rows(motor_mod.get("5065-hub"))
+check("the zero-floor row is the published runaway, to the digit",
+      abs(_fr[0]["final_linear_a"] - 548.308) < 0.01 and not _fr[0]["settled_linear"],
+      round(_fr[0]["final_linear_a"], 3))
+check("a floor bounds the divergence without curing it, on the unsaturated gains",
+      all(not r["settled_linear"] for r in _fr[:-1]) and _fr[-1]["settled_linear"],
+      [r["settled_linear"] for r in _fr])
+check("gains designed at the saturated inductance settle every floor, the control included",
+      all(r["settled_designed"] for r in _fr), [round(r["final_designed_a"], 2) for r in _fr])
+check("the incremental inductance rises with the floor and never crosses zero",
+      all(_fr[k]["l_inc_uh"] < _fr[k + 1]["l_inc_uh"] for k in range(len(_fr) - 1))
+      and all(r["l_inc_uh"] > 0.0 for r in _fr))
+check("the floor is the curve the file published when it is zero",
+      abs(sim.incremental_inductance_uh(120.0, 10.0, 20.0, 0.0)
+          - 120.0 * (1.0 - 0.25) / (1.25 ** 2)) < 1e-12)
+check("the README quotes the floor table",
+      all(line in _readme for line in sim.floor_step_markdown(_fr).splitlines() if line.startswith("|")))
+
 _m = re.search(r"tests/test_focsim\.py\s+# (\d+) checks", _readme)
 _gr = _losses.gate_ring_rows()
 check("the gate loop is damped by the resistor that sets the edge time, and rings below about an ohm",

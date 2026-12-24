@@ -923,6 +923,15 @@ def build_parser():
     sa2.add_argument("--json", action="store_true")
     sa2.set_defaults(func=cmd_saturated)
 
+    fl = sub.add_parser("floor", help="a floor under the saturated inductance, and gains designed where the plant is")
+    fl.add_argument("--motor", default="5065-hub", choices=sorted(motor_mod.EXAMPLES))
+    fl.add_argument("--bandwidth", type=float, default=700.0, help="the loop's design bandwidth, Hz")
+    fl.add_argument("--i-ref", type=float, default=15.0, help="the step's reference, A")
+    fl.add_argument("--knee", type=float, default=20.0, help="the winding's saturation knee, A")
+    fl.add_argument("--t-end", type=float, default=0.01, help="simulated time, s")
+    fl.add_argument("--json", action="store_true")
+    fl.set_defaults(func=cmd_floor)
+
     ob = sub.add_parser("observer", help="a tracking observer against the differenced speed estimate")
     ob.add_argument("--bandwidths", type=float, nargs="+", default=[20.0, 50.0, 100.0, 200.0])
     ob.set_defaults(func=cmd_observer)
@@ -1133,6 +1142,16 @@ def cmd_saturated(args):
         print(json.dumps(rows, indent=2))
     else:
         print(sim.saturated_step_markdown(rows, args.bandwidth))
+
+
+def cmd_floor(args):
+    m = motor_mod.get(args.motor)
+    rows = sim.floor_step_rows(m, args.bandwidth, i_ref=args.i_ref, i_knee_a=args.knee,
+                               t_end=args.t_end)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        print(sim.floor_step_markdown(rows, i_ref=args.i_ref, i_knee_a=args.knee))
 
 
 def cmd_observer(args):

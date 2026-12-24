@@ -1864,7 +1864,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 419 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 425 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2387,6 +2387,61 @@ a 15 A step does not settle at all: the current runs away, because past the knee
 over and there is almost no inductance left to oppose the voltage. That is the static analysis' verdict -
 2788 Hz and -6 degrees at the knee - arriving as a simulation rather than an estimate.
 
+## The inductance cannot go negative, and a floor is only half the fix
+
+The section above ends with the current running away, and the Limits name the cause in the same
+sentence: "this shape turns over at it, so a current past the knee runs away rather than finding the
+real curve's floor". The shape is the fault. `L0 (1 - x)/(1 + x)^2` with `x = (i/i_knee)^2` passes
+through zero at the knee and is negative past it, so the plant has no inductance left to oppose the
+voltage and a large enough step diverges - a model artefact, not a motor. A real iron's flux keeps
+rising with current, slowly, so the incremental inductance has a floor:
+
+```
+L_inc = L_min + (L0 - L_min) (1 - x) / (1 + x)^2
+```
+
+`l_floor_frac` is that floor as a fraction of `L0`, and it is swept here from zero - the curve this
+file already published, which is the control - to half the unsaturated inductance. The same step is run
+twice at each floor: once on the gains the linear winding designed, and once on gains designed at the
+incremental inductance the step actually sits at, because `Kp = L wc` and at 15 A on a 20 A knee that L
+is a fifth of the one the design used.
+
+```bash
+python3 -m focsim floor
+```
+```
+| inductance floor | incremental L at 15 A | peak, gains on L0 | final, gains on L0 | settled | peak, gains on the saturated L | final | settled |
+| ---: | ---: | ---: | ---: | :--- | ---: | ---: | :--- |
+| 0% | 21.5 uH | 548.4 A | 548.3 A | no | 37.4 A | 15.0 A | yes |
+| 2% | 23.5 uH | 524.1 A | 459.0 A | no | 35.6 A | 15.0 A | yes |
+| 5% | 26.4 uH | 408.9 A | -317.8 A | no | 32.1 A | 15.0 A | yes |
+| 10% | 31.4 uH | 233.3 A | 164.7 A | no | 22.5 A | 15.0 A | yes |
+| 20% | 41.2 uH | 34.0 A | 10.5 A | no | 18.5 A | 15.0 A | yes |
+| 50% | 70.8 uH | 19.8 A | 15.0 A | yes | 16.3 A | 15.0 A | yes |
+
+The zero-floor row is the control: it is the plant this file already published, and on the
+gains designed for the unsaturated winding it runs away to 548 A on a 15 A reference - the
+divergence the Limits describe, and the reason is in the second column: at 15 A on a 20 A
+knee the incremental inductance is 21.5 uH against the 120 uH the gains were designed on, so
+the loop is 5.6 times too fast for the plant it is driving. A floor bounds the divergence
+rather than curing it: the run still does not settle, closing at -318 A at 5% and 11 A at
+20% - and the 50% floor settles. With the gains designed at the incremental inductance the
+step actually sits at, every row settles at 15.0 A, the control row included. So the
+published runaway was two faults wearing one coat: the negative inductance is the plant's
+and the floor is the fix, and the overshoot that remains is the design's and only a gain set
+that knows the saturated inductance fixes that.
+```
+
+The zero-floor row is the control and it reproduces the published divergence to the digit, 548 A on a
+15 A reference. A floor bounds it but does not cure it: with the unsaturated gains the run still does
+not settle at any floor below half the inductance, because the loop is 5.6 times too fast for the plant
+under it. The right-hand columns are the other half - gains designed at the saturated inductance settle
+every row, the control included, and the overshoot falls from 37 A at no floor to 16 A at half. So the
+runaway was two faults wearing one coat: the negative inductance is the plant's, and the floor is its
+fix; the overshoot that remains is the design's, and only a gain set that knows the saturated
+inductance fixes that. What is still absent is the same thing the Limits said before: a measured iron
+curve. The floor is a number I set, exactly as the knee is, and a real curve is a measurement.
+
 ## Limits
 
 - **Everything is a model.** No motor, drive or bench was involved. The motor parameters are example sets written for the tool. Replace them with your own before believing any number.
@@ -2398,7 +2453,7 @@ over and there is almost no inductance left to oppose the voltage. That is the s
   section above: on the small servo the rail stops a field-weakening point existing at 200 Hz before the
   winding stops it being held, so a thermal limit on id never binds there - but the winding itself is
   the real limit at any speed, 3.77 A for ever at 120 C against the 5 A it is rated for.
-- **Linear dq model only.** The plant the simulation integrates does not heat: one resistance at every temperature, and the inductance is one value unless `i_knee_a` is set. What does have a temperature is the bridge's devices (`t_junction_c`) and the winding, through `winding`'s lumped model and `thermal-estimate`'s read-back - neither of which changes the plant the integrator runs. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. The saturation is inside the simulation now (`i_knee_a`, `sim.saturated_step_rows`, the section below): the plant integrates the incremental inductance of `L0 i / (1 + (i/i_knee)^2)`, and the step that overshoots by 8% on the linear winding overshoots by 67% at 10 A on a 20 A knee and does not settle at 15 A at all. What is still absent is a measured iron curve: the knee is a number you set, and this shape turns over at it, so a current past the knee runs away rather than finding the real curve's floor.
+- **Linear dq model only.** The plant the simulation integrates does not heat: one resistance at every temperature, and the inductance is one value unless `i_knee_a` is set. What does have a temperature is the bridge's devices (`t_junction_c`) and the winding, through `winding`'s lumped model and `thermal-estimate`'s read-back - neither of which changes the plant the integrator runs. The default simulation is the q axis alone; `two_axis=True` puts the d axis and the cross terms in, and the section above measures what the single-axis default misses. The inductance's saturation is in now as a question about the loop rather than as a change to the plant the simulation integrates (`focsim saturation`, the section below): the incremental inductance at the knee is a quarter of the unsaturated value, so a loop designed at 700 Hz is 2788 Hz with -6 degrees of margin at 20 A, with the gains untouched. The saturation is inside the simulation now (`i_knee_a`, `sim.saturated_step_rows`, the section below): the plant integrates the incremental inductance of `L0 i / (1 + (i/i_knee)^2)`, and the step that overshoots by 8% on the linear winding overshoots by 67% at 10 A on a 20 A knee and does not settle at 15 A at all. The shape's own fault is fixed now (`l_floor_frac`, `sim.floor_step_rows`, `focsim floor`, the section above): `L0 (1-x)/(1+x)^2` is negative past the knee, which is why the 15 A step ran away to 548 A, and a floor under the incremental inductance bounds it. That floor is not the whole fix and the section says so: with the gains designed on the unsaturated winding the run still does not settle at any floor below half the inductance, because the loop is 5.6 times too fast for the plant; with gains designed at the saturated inductance every floor settles. What is still absent is a measured iron curve: the knee and the floor are both numbers you set, and a real curve is a measurement.
 - **No PWM detail in the simulation.** The control period is modelled as a zero-order hold plus a
   transport delay. The duty itself can be quantised (`duty_bits`, `sensing --duty-sweep`), which is
   the resolution of the bridge and not its switching, and the ripple current inside a period is
