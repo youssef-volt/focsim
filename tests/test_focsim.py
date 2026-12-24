@@ -1,6 +1,7 @@
 """Tests that run without pytest: python3 tests/test_focsim.py"""
 import json
 import math
+import pathlib
 import os
 import re
 import sys
@@ -336,6 +337,42 @@ check("the current trace records the integrator",
 rep = cascade.report(motor_mod.get("2207-drone"), "2207-drone", current_bandwidth_hz=1000.0,
                      ratios=(1.0, 2.0, 3.0, 5.0, 10.0, 20.0))
 pms = [r["phase_margin_deg"] for r in rep["rows"]]
+# 30b. the same ratio, stepped small enough that the current limit never clips: the ring the
+# hundred-radian step hides, and the inner loop's own peaking that explains it
+_ss_motor = motor_mod.get("2207-drone")
+_ss_rows = cascade.small_step_rows(_ss_motor, current_bandwidth_hz=1000.0)
+_ss_at = {r["ratio"]: r for r in _ss_rows}
+check("the small-step response is the loop's and not the step's: a hundredth of the reference gives "
+      "the same overshoot and the same sign changes",
+      abs(cascade.small_step_one(_ss_motor, 1000.0, 1.0, w_ref=0.01)["overshoot_pct"]
+          - _ss_at[1.0]["overshoot_pct"]) < 1e-6
+      and cascade.small_step_one(_ss_motor, 1000.0, 1.0, w_ref=0.01)["zero_crossings"]
+      == _ss_at[1.0]["zero_crossings"],
+      (_ss_at[1.0]["overshoot_pct"], cascade.small_step_one(_ss_motor, 1000.0, 1.0, w_ref=0.01)["overshoot_pct"]))
+check("at parity the cascade rings, and by 10:1 it does not",
+      _ss_at[1.0]["overshoot_pct"] > 100.0 and _ss_at[1.0]["zero_crossings"] > 50
+      and _ss_at[10.0]["zero_crossings"] == 0 and _ss_at[20.0]["zero_crossings"] == 0
+      and _ss_at[10.0]["overshoot_pct"] < 0.01,
+      [(r["ratio"], r["overshoot_pct"], r["zero_crossings"]) for r in _ss_rows])
+check("the ring falls away as the loops separate, and is gone by the design rule",
+      all(a["zero_crossings"] >= b["zero_crossings"] for a, b in zip(_ss_rows, _ss_rows[1:]))
+      and all(a["overshoot_pct"] > b["overshoot_pct"] for a, b in zip(_ss_rows, _ss_rows[3:])),
+      [(r["ratio"], round(r["overshoot_pct"], 4), r["zero_crossings"]) for r in _ss_rows])
+_inner = {r["fraction"]: r for r in cascade.inner_response_rows(_ss_motor, 1000.0)}
+check("the clocked inner loop peaks where the first-order lag only rolls off",
+      _inner[1.5]["clocked_gain"] > 1.3 and _inner[1.5]["lag_gain"] < 0.6
+      and _inner[1.5]["clocked_phase_deg"] < _inner[1.5]["lag_phase_deg"],
+      (_inner[1.5]["clocked_gain"], _inner[1.5]["lag_gain"]))
+check("the small-step table's margin column is the published cascade table's margin",
+      all(abs(_ss_at[r["ratio"]]["phase_margin_deg"] - r["phase_margin_deg"]) < 1e-9
+          for r in cascade.report(_ss_motor, "2207-drone", current_bandwidth_hz=1000.0,
+                                  ratios=cascade.RATIOS)["rows"]),
+      [(r["ratio"], r["phase_margin_deg"]) for r in _ss_rows])
+_ss_readme = pathlib.Path(__file__).resolve().parents[1].joinpath("README.md").read_text()
+check("the README carries the small-step table and the inner loop's own response verbatim",
+      cascade.small_step_markdown(_ss_rows) in _ss_readme
+      and cascade.inner_response_markdown(cascade.inner_response_rows(_ss_motor, 1000.0)) in _ss_readme)
+
 check("a closer cascade ratio costs phase margin", pms[0] < pms[1] < pms[2] < pms[3] < pms[4] < pms[5],
       ["%.1f" % p for p in pms])
 check("the 10:1 design rule keeps a healthy margin", pms[4] > 70.0, "%.1f deg" % pms[4])

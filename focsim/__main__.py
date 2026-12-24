@@ -535,6 +535,27 @@ def cmd_adapt(args):
 def cmd_cascade(args):
     """What the speed/current bandwidth ratio costs, in margin and in the time domain."""
     mo = motor_mod.get(args.motor)
+    if args.small_step:
+        inner = cascade.inner_response_rows(mo, current_bandwidth_hz=args.current_bandwidth)
+        rows = cascade.small_step_rows(mo, current_bandwidth_hz=args.current_bandwidth,
+                                       ratios=tuple(args.ratios), i_max=args.imax)
+        rep = {"motor": args.motor, "current_bandwidth_hz": args.current_bandwidth,
+               "inner": inner, "rows": rows}
+        if args.json:
+            print(json.dumps(rep, indent=1))
+            return rep
+        print(cascade.inner_response_markdown(inner))
+        print("")
+        print(cascade.small_step_markdown(rows, current_bandwidth_hz=args.current_bandwidth))
+        worst = rows[0]
+        print("")
+        print("The margin column is the same first-order model as the table above. The response "
+              "column is a step the current limit does not reach: "
+              "at %.0f:1 the loop overshoots %.0f%% and the error changes sign %d times, at %.0f:1 it "
+              "does not overshoot at all." % (
+                  worst["ratio"], worst["overshoot_pct"], worst["zero_crossings"],
+                  max(r["ratio"] for r in rows)))
+        return rep
     if args.noise_sweep:
         rep = cascade.noise_sweep(mo, current_bandwidth_hz=args.current_bandwidth)
         if args.json:
@@ -952,6 +973,8 @@ def build_parser():
     ca.add_argument("--noise-sweep", action="store_true",
                     help="sweep sense noise and the feedback filter against the cascade instead")
     ca.add_argument("--imax", type=float, default=10.0, help="reference current limit, A")
+    ca.add_argument("--small-step", action="store_true",
+                    help="the inner loop as it is clocked, and a step the current limit never reaches")
     ca.add_argument("--json", action="store_true")
     ca.set_defaults(func=cmd_cascade)
 

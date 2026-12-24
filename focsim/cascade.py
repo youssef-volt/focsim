@@ -12,6 +12,7 @@ current limit in place. The two halves disagree in an interesting way, and the d
 point: the margin says what the loop would do if it were linear, the simulation says what it does
 when the current limit is clipping and the mechanical time constant is seconds long.
 """
+import cmath
 import math
 
 from . import loops, metrics, sim
@@ -72,6 +73,121 @@ def to_markdown(rep):
         lines.append("| %.0f : 1 | %.0f Hz | %s | %s | %s | %.1f A |" % (
             r["ratio"], r["speed_bandwidth_hz"], pm, ov, dip, r["peak_current_a"]))
     return "\n".join(lines)
+
+
+#: the reference a small-signal step uses, rad/s: small enough that the current limit never clips,
+#: which is the whole point of it - the 100 rad/s step in the table above is a current-limited one
+SMALL_STEP_W = 1.0
+
+#: frequencies the inner loop's own response is read at, as multiples of its design bandwidth
+INNER_FREQ_FRACTIONS = (0.1, 0.5, 1.0, 1.5, 2.0, 3.0)
+
+
+def inner_closed_loop(motor, current_bandwidth_hz, fsw=FSW_HZ, delay_samples=DELAY_SAMPLES):
+    """The current loop's own closed loop as it is clocked, as a function of ``s = j w``.
+
+    ``loops.speed_loop`` puts a first-order lag there, which is what the current loop would be if it
+    were continuous and cancelled the winding pole exactly. It is not: it samples, holds the voltage
+    over the period and applies it a couple of samples late, and ``loops.current_loop_z`` is that
+    loop. The closed loop is ``L / (1 + L)`` at ``z = exp(s T)``, and near its own crossover it peaks
+    where the first-order lag only rolls off - which is the difference the outer loop sees.
+    """
+    g = loops.current_pi(motor, current_bandwidth_hz)
+    open_loop = loops.current_loop_z(motor, g["Kp"], g["Ki"], fsw, delay_samples=delay_samples)
+
+    def tf(s):
+        L = open_loop(s)
+        return L / (1.0 + L)
+    return tf
+
+
+def inner_response_rows(motor, current_bandwidth_hz=1000.0, fsw=FSW_HZ,
+                        delay_samples=DELAY_SAMPLES, fractions=INNER_FREQ_FRACTIONS):
+    """The inner closed loop's gain and phase beside the first-order lag the outer loop assumes."""
+    inner = inner_closed_loop(motor, current_bandwidth_hz, fsw, delay_samples)
+    wc = 2.0 * math.pi * current_bandwidth_hz
+    rows = []
+    for frac in fractions:
+        s = 2j * math.pi * frac * current_bandwidth_hz
+        clocked = inner(s)
+        lag = wc / (s + wc)
+        rows.append({"fraction": frac, "freq_hz": frac * current_bandwidth_hz,
+                     "clocked_gain": abs(clocked), "clocked_phase_deg": math.degrees(cmath.phase(clocked)),
+                     "lag_gain": abs(lag), "lag_phase_deg": math.degrees(cmath.phase(lag))})
+    return rows
+
+
+def inner_response_markdown(rows):
+    out = ["| frequency | as it is clocked: gain | phase | a first-order lag: gain | phase |",
+           "| ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        out.append("| %.2fx the bandwidth (%.0f Hz) | %.3f | %.1f deg | %.3f | %.1f deg |" % (
+            r["fraction"], r["freq_hz"], r["clocked_gain"], r["clocked_phase_deg"],
+            r["lag_gain"], r["lag_phase_deg"]))
+    return "\n".join(out)
+
+
+def _zero_crossings(trace, key, ref):
+    """How many times the error changes sign after it first crosses, which is ringing in one number."""
+    crossed = False
+    last = 0
+    count = 0
+    for p in trace:
+        e = p[key] - ref
+        sign = 1 if e > 0.0 else -1
+        if not crossed:
+            crossed = e > 0.0
+            last = sign
+            continue
+        if sign != last:
+            count += 1
+            last = sign
+    return count
+
+
+def small_step_one(motor, current_bandwidth_hz, ratio, fsw=FSW_HZ, delay_samples=DELAY_SAMPLES,
+                   w_ref=SMALL_STEP_W, t_end=0.05, i_max=10.0):
+    """One ratio: the analytic margin beside the response to a step the current limit never clips.
+
+    The table above steps the reference by 100 rad/s, which on this plant peaks every ratio at
+    13.1 A against a 10 A limit - so it is a test of a current-limited loop, not of the linear one
+    its margin describes. This steps by ``SMALL_STEP_W`` instead, with the limit left where it is and
+    never reached, and reports the overshoot, the peak and how many times the error changes sign.
+    """
+    speed_bw = current_bandwidth_hz / ratio
+    si = loops.speed_pi(motor, speed_bw)
+    delay_s = delay_samples / fsw
+    mg = loops.margins(lambda s: loops.speed_loop(motor, si["Kp"], si["Ki"], s,
+                                                  current_bandwidth_hz, delay_s=delay_s))
+    run = sim.sim_speed_step(motor, current_bandwidth_hz, speed_bw, w_ref=w_ref, t_end=t_end,
+                             i_max=i_max, load_torque_step=0.0, load_step_time=1.0, fsw=fsw,
+                             delay_samples=int(delay_samples))
+    st = metrics.step_metrics(run["trace"], "w", w_ref)
+    return {"ratio": ratio, "speed_bandwidth_hz": speed_bw,
+            "phase_margin_deg": mg["phase_margin_deg"], "crossover_hz": mg["crossover_hz"],
+            "overshoot_pct": st.get("overshoot_pct"),
+            "peak_ratio": max(p["w"] for p in run["trace"]) / w_ref,
+            "zero_crossings": _zero_crossings(run["trace"], "w", w_ref),
+            "settling_s": st.get("settling_s"), "w_ref": w_ref,
+            "peak_current_a": max(p["i"] for p in run["trace"])}
+
+
+def small_step_rows(motor, current_bandwidth_hz=1000.0, ratios=RATIOS, **kw):
+    return [small_step_one(motor, current_bandwidth_hz, r, **kw) for r in ratios]
+
+
+def small_step_markdown(rows, current_bandwidth_hz=1000.0, w_ref=SMALL_STEP_W):
+    out = ["| current : speed | speed loop | phase margin | overshoot of a %.0f rad/s step | peak | "
+           "error sign changes | settling | peak current |" % w_ref,
+           "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        pm = "%.1f deg" % r["phase_margin_deg"] if r["phase_margin_deg"] is not None else "unstable"
+        ov = "%.2f%%" % r["overshoot_pct"] if r["overshoot_pct"] is not None else "-"
+        st = "%.2f ms" % (1000.0 * r["settling_s"]) if r["settling_s"] is not None else "-"
+        out.append("| %.0f : 1 | %.0f Hz | %s | %s | %.2fx | %d | %s | %.2f A |" % (
+            r["ratio"], r["speed_bandwidth_hz"], pm, ov, r["peak_ratio"], r["zero_crossings"], st,
+            r["peak_current_a"]))
+    return "\n".join(out)
 
 
 #: speed-measurement delays to visit, in ms, at the cascade's own operating point

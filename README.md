@@ -386,6 +386,61 @@ The last column is a separate finding. The current limit is applied to the refer
 peaks at 13.1 A against a 10 A reference: the loop overshoots the limit it was given, and a drive
 that needs the limit respected has to clamp the current itself, not the command.
 
+### A step the current limit does not reach, which is the one that shows the ratio
+
+That step is a current-limited one at every ratio, so what the table above measures is a saturated
+loop's response and not the linear one its margin describes. Step the reference by a hundredth of a
+radian instead - small enough that nothing clips - and the picture is not the same one.
+
+`python3 -m focsim cascade --small-step`
+
+The first thing it prints is the inner loop itself, the way it is actually clocked (sampled, held for
+the period, applied a couple of samples late) beside the first-order lag the margin assumes:
+
+```
+| frequency | as it is clocked: gain | phase | a first-order lag: gain | phase |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.10x the bandwidth (100 Hz) | 1.001 | -5.7 deg | 0.995 | -5.7 deg |
+| 0.50x the bandwidth (500 Hz) | 1.059 | -28.5 deg | 0.894 | -26.6 deg |
+| 1.00x the bandwidth (1000 Hz) | 1.307 | -63.0 deg | 0.707 | -45.0 deg |
+| 1.50x the bandwidth (1500 Hz) | 1.598 | -117.2 deg | 0.555 | -56.3 deg |
+| 2.00x the bandwidth (2000 Hz) | 1.174 | -178.5 deg | 0.447 | -63.4 deg |
+| 3.00x the bandwidth (3000 Hz) | 0.471 | 116.2 deg | 0.316 | -71.6 deg |
+```
+
+The clocked loop peaks at 1.598 just above its own crossover, where the lag is already down to 0.555,
+and its phase there is -117 degrees against the lag's -56. That peak is the difference the outer loop
+sees, and it is why the margin the table above reports is not the whole story:
+
+```
+| current : speed | speed loop | phase margin | overshoot of a 1 rad/s step | peak | error sign changes | settling | peak current |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 : 1 | 1000 Hz | 23.5 deg | 218.84% | 3.19x | 68 | 11.25 ms | 12.06 A |
+| 2 : 1 | 500 Hz | 49.1 deg | 67.01% | 1.67x | 12 | 3.80 ms | 3.53 A |
+| 3 : 1 | 333 Hz | 60.9 deg | 24.25% | 1.24x | 8 | 2.90 ms | 2.35 A |
+| 5 : 1 | 200 Hz | 71.8 deg | 4.46% | 1.04x | 4 | 2.50 ms | 1.41 A |
+| 10 : 1 | 100 Hz | 80.7 deg | 0.00% | 1.00x | 0 | 4.70 ms | 0.71 A |
+| 20 : 1 | 50 Hz | 85.3 deg | 0.00% | 1.00x | 0 | 11.15 ms | 0.35 A |
+```
+
+At parity the loop rings: 219% overshoot, a peak at 3.19 times the step, 68 sign changes of the error
+before it settles in 11 ms. At 2:1 it still overshoots 67%, at 3:1 24%, at 5:1 4.5%, and at 10:1 it
+does not overshoot at all. That response is a property of the loop and not of the step size: the same
+run at a hundredth of the reference gives the same 218.84% and the same 68 sign changes with a peak
+current of 0.12 A, which is nowhere near the limit, so nothing in it is clipping. The paragraph above
+said the penalty for a close ratio is margin you are spending rather than behaviour you can see. It is
+not: the behaviour is there, at 1.5 kHz, which is where the clocked inner loop peaks, and the
+hundred-radian step hid it behind the current limit.
+
+So the ten-to-one rule buys the absence of that ring rather than a number in a margin column, and it
+buys it at about 5:1 rather than at 2:1. The load rejection the paragraph above measures is the other
+side of the same trade and is unchanged.
+
+What this does not do. The margin column is still a continuous speed loop around a sampled inner one,
+so it is a hybrid and its number is the first-order model's, unchanged; the speed loop's own sampling
+would cost more margin at a close ratio, not less, so the honest reading of the margin column at 1:1
+is that it is optimistic. The ring is measured, not predicted by that column.
+
 ## Design table
 
 | motor | R (mOhm) | L (uH) | ke | Vdc | bw | Kp | Ki | PM ideal | PM with delay | rise | overshoot | max bw under 10% |
@@ -1848,6 +1903,7 @@ python3 -m focsim cascade --motor 2207-drone --noise-sweep   # and the sense noi
 
 # 9b. what the speed/current bandwidth ratio costs
 python3 -m focsim cascade --motor 2207-drone --current-bandwidth 1000
+python3 -m focsim cascade --motor 2207-drone --small-step   # and a step the current limit never reaches
 python3 -m focsim cascade --delay-sweep --delay-ms 2.0   # what a stale speed measurement costs
 
 # 9. identify R and L from a recorded voltage step, then design from the fit
@@ -1864,7 +1920,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 425 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 431 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
