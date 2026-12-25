@@ -46,7 +46,8 @@ def steady_state_c(motor, i_a, ambient_c=AMBIENT_C, ref_c=20.0):
     return temp
 
 
-def time_to_c(motor, i_a, limit_c, ambient_c=AMBIENT_C, dt=0.5, t_end=1.0e6):
+def time_to_c(motor, i_a, limit_c, ambient_c=AMBIENT_C, dt=0.5, t_end=1.0e6,
+              start_c=None):
     """Seconds until the winding reaches ``limit_c``, or None if it settles below it.
 
     Euler on ``C dT/dt = i^2 R(T) - (T - ambient) / Rth``, with R re-evaluated each step: the same
@@ -55,7 +56,10 @@ def time_to_c(motor, i_a, limit_c, ambient_c=AMBIENT_C, dt=0.5, t_end=1.0e6):
     if steady_state_c(motor, i_a, ambient_c) <= limit_c:
         return None
     rth, cth = motor["rth_k_per_w"], motor["cth_j_per_k"]
-    temp, t = ambient_c, 0.0
+    temp = ambient_c if start_c is None else start_c
+    if temp >= limit_c:
+        return 0.0
+    t = 0.0
     while t < t_end:
         dtemp = (copper_loss_w(motor, i_a, temp) - (temp - ambient_c) / rth) / cth
         temp += dt * dtemp
@@ -164,3 +168,89 @@ def to_markdown(rep, motor_name=None):
             % (rep["limit_c"], rep["limit_c"], rep["limit_c"], rep["bandwidth_hz"]))
     sep = "| ---: | --- | ---: | --- | ---: | --- |"
     return "\n".join([head, sep, *lines])
+
+
+#: the swing a duty cycle is allowed below the class limit, K: a drive that pulses and lets the
+#: winding fall back this far before the next pulse is the case the table below prices
+SWING_K = 30.0
+
+
+def thermal_time_constant_s(motor) -> float:
+    """``Rth Cth``, s: the one time constant this lumped model has, and the cooling curve's scale."""
+    return motor["rth_k_per_w"] * motor["cth_j_per_k"]
+
+
+def cooldown_s(motor, from_c: float, to_c: float, ambient_c: float = AMBIENT_C):
+    """Seconds to fall from one temperature to another with the current off, exactly.
+
+    With no copper loss the model is ``C dT/dt = -(T - ambient)/Rth``, which is the one place in this
+    file where the answer is closed form: ``t = Rth C ln((T0 - amb)/(T1 - amb))``. It is exact for
+    the model and not for a winding - the model has one node and no airflow - but it is exact for the
+    model, which is what the check compares it to.
+    """
+    if to_c <= ambient_c:
+        return None
+    if from_c <= to_c:
+        return 0.0
+    return thermal_time_constant_s(motor) * math.log((from_c - ambient_c) / (to_c - ambient_c))
+
+
+def duty_cycle_rows(motor, currents=(4.0, 5.0, 6.0, 8.0, 10.0), limit_c=LIMIT_C,
+                    ambient_c=AMBIENT_C, swing_k=SWING_K) -> list:
+    """What a pulsed duty delivers as a mean current, at a fixed swing below the limit.
+
+    The Limits say there is "no cooling curve after the current stops". This is that curve, and the
+    duty cycle that follows from it: the winding is held at a current until it reaches the class limit,
+    the current is removed until it has fallen ``swing_k`` back, and the cycle repeats. Every one of
+    those cycles is periodic by construction - the temperature returns to where it started - so the
+    mean current it delivers is a number and not an estimate.
+
+    The control is the current the winding can hold for ever: at that current the hold time goes to
+    infinity, the cooling time does not, and the duty has to come out at one.
+    """
+    rows = []
+    hold_for_ever = current_for_c(motor, limit_c, ambient_c)
+    cool_to = limit_c - swing_k
+    t_cool = cooldown_s(motor, limit_c, cool_to, ambient_c)
+    for i_a in currents:
+        t_hot = time_to_c(motor, i_a, limit_c, ambient_c, start_c=cool_to)
+        if t_hot is None:
+            rows.append({"current_a": i_a, "hold_s": None, "cool_s": t_cool, "duty": 1.0,
+                         "mean_a": i_a, "continuous_a": hold_for_ever, "of_continuous": 1.0})
+            continue
+        duty = t_hot / (t_hot + t_cool)
+        rows.append({"current_a": i_a, "hold_s": t_hot, "cool_s": t_cool, "duty": duty,
+                     "mean_a": duty * i_a, "continuous_a": hold_for_ever,
+                     "of_continuous": duty * i_a / hold_for_ever})
+    return rows
+
+
+def duty_cycle_markdown(rows, limit_c=LIMIT_C, swing_k=SWING_K) -> str:
+    import textwrap
+    out = ["| pulse current | hold, from %.0f C below the limit | cooling back | duty | mean current "
+           "| for ever at %.0f C | of it |" % (swing_k, limit_c),
+           "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        hold = "for ever" if r["hold_s"] is None else "%.1f s" % r["hold_s"]
+        out.append("| %.1f A | %s | %.1f s | %.3f | %.2f A | %.2f A | %.2f |" % (
+            r["current_a"], hold, r["cool_s"], r["duty"], r["mean_a"],
+            r["continuous_a"], r["of_continuous"]))
+    out.append("")
+    small = rows[0]
+    big = rows[-1]
+    out.append(textwrap.fill(
+        "The cooling curve is the one closed form in this file: with the current off the model is a "
+        "first-order lag and nothing else, so falling %.0f K takes ``Rth Cth ln`` of the ratio of the "
+        "two rises, %.1f s here and the same for every row because the swing is the same. What changes "
+        "with the pulse is the hold: %.1f s at %.1f A and %.1f s at %.1f A, so the duty falls from "
+        "%.2f to %.2f and the mean current falls with it, %.2f A to %.2f A - while the winding can hold "
+        "%.2f A for ever. A bigger pulse delivers less mean current, not more, and the reason is the "
+        "swing: the continuous rating already spends the whole %.0f K of headroom all of the time, and "
+        "a cycle that falls %.0f K below the limit spends part of its time with headroom it cannot "
+        "use. A duty cycle buys peak torque; it does not buy mean current, and past the continuous "
+        "rating it costs some." % (
+            swing_k, small["cool_s"], small["hold_s"], small["current_a"],
+            big["hold_s"], big["current_a"], small["duty"], big["duty"],
+            small["mean_a"], big["mean_a"], small["continuous_a"],
+            limit_c - 25.0, swing_k), width=92))
+    return "\n".join(out)

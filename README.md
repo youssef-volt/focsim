@@ -1920,7 +1920,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 431 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 437 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2134,6 +2134,48 @@ shunt is not the limit:
 At a shunt noise of 20 mA - a tenth of a percent of this motor's rated current - the estimate is good
 to a quarter of a kelvin; at 0.5 A, ten percent, it is good to five and biased high by six. That is
 the whole trade: the estimator works, and what it needs is the device resistance, not a quieter shunt.
+
+## What the winding does after the current stops, and the duty cycle that follows
+
+The Limits say the winding model has "no cooling curve after the current stops". With the current off
+there is no copper loss, so the same lumped model is a first-order lag and nothing else, and the fall is
+`Rth Cth ln` of the ratio of the two rises above ambient - the one closed form in this file. Put it
+beside the hold time and a duty cycle becomes a number: hold at a current until the class limit, remove
+it until the winding has fallen a fixed swing below, and repeat. Every such cycle is periodic by
+construction, because the temperature comes back to where it started.
+
+```bash
+python3 -c "from focsim import motor, winding; print(winding.duty_cycle_markdown(winding.duty_cycle_rows(motor.get('servo-small'))))"
+```
+```
+| pulse current | hold, from 30 C below the limit | cooling back | duty | mean current | for ever at 120 C | of it |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.0 A | 219.5 s | 56.9 s | 0.794 | 3.18 A | 3.77 A | 0.84 |
+| 5.0 A | 57.0 s | 56.9 s | 0.500 | 2.50 A | 3.77 A | 0.66 |
+| 6.0 A | 30.0 s | 56.9 s | 0.345 | 2.07 A | 3.77 A | 0.55 |
+| 8.0 A | 14.0 s | 56.9 s | 0.197 | 1.58 A | 3.77 A | 0.42 |
+| 10.0 A | 8.5 s | 56.9 s | 0.130 | 1.30 A | 3.77 A | 0.34 |
+
+The cooling curve is the one closed form in this file: with the current off the model is a
+first-order lag and nothing else, so falling 30 K takes ``Rth Cth ln`` of the ratio of the
+two rises, 56.9 s here and the same for every row because the swing is the same. What
+changes with the pulse is the hold: 219.5 s at 4.0 A and 8.5 s at 10.0 A, so the duty falls
+from 0.79 to 0.13 and the mean current falls with it, 3.18 A to 1.30 A - while the winding
+can hold 3.77 A for ever. A bigger pulse delivers less mean current, not more, and the
+reason is the swing: the continuous rating already spends the whole 95 K of headroom all of
+the time, and a cycle that falls 30 K below the limit spends part of its time with headroom
+it cannot use. A duty cycle buys peak torque; it does not buy mean current, and past the
+continuous rating it costs some.
+```
+
+The comparison in the last two columns is the point of the table. A continuous 3.77 A holds this winding
+at 120 C for ever, and no pulse above it delivers more mean current than that: the cycle at 4 A delivers
+3.18 A, at 5 A it delivers 2.50, and at 10 A it delivers 1.30. A bigger pulse delivers less, because the
+continuous rating already spends the whole 95 K of headroom all of the time, and a cycle that falls 30 K
+below the limit spends part of every period with headroom it cannot use. A duty cycle buys peak torque
+and not mean current. What it also does not have is airflow, a hot spot inside the slot, or iron loss:
+the two thermal parameters are assumed, so the shape of the table is the model and the temperatures are
+a guess.
 
 ## The switches' capacitance, which is the loss with no current in it
 
@@ -2633,7 +2675,13 @@ curve. The floor is a number I set, exactly as the knee is, and a real curve is 
   produces and how long it takes to get there, from a lumped model with assumed thermal resistance and
   capacity - no airflow, no iron loss, no hot spot inside the slot, no cooling curve after the current
   stops - and it estimates the temperature of a duty, not of the running drive: nothing here fits a
-  temperature from R while the loop runs. The design asks for
+  temperature from R while the loop runs. The cooling curve after the current stops is in now
+  (`cooldown_s`, `duty_cycle_rows`, the section above), and with it the duty cycle: a cycle between a
+  fixed swing below the limit and the limit is periodic by construction, and the mean current it
+  delivers falls as the pulse grows - 3.18 A from a 4 A pulse, 2.50 from a 5 A, 1.30 from a 10 A,
+  against the 3.77 A the winding holds for ever - because the continuous rating already spends the whole
+  headroom. What is still absent is the hot spot inside the slot, which is hotter than this node by an
+  amount a one-node model cannot see, and airflow. The design asks for
   `R*i_ref + ke*wm + L*wc*i_ref` volts and the bus either has them or does not: on the small servo
   motor that is 9.50 V against 6.93 V of vmax at its own 12 V bus, so the loop is voltage-bound
   before it starts and its 700 Hz is nominal. Run on a sagged bus the swing shows up as rise time

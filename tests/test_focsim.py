@@ -1660,6 +1660,38 @@ check("the README quotes the saturated-fit table and the paragraph that reads it
                        "README.md")).read())
 
 
+# --- the cooling curve, and the duty cycle that follows -------------------------------------
+_mo = motor_mod.get("servo-small")
+_duty = winding.duty_cycle_rows(_mo)
+check("the cooling curve is the closed form the model has, Rth Cth ln of the two rises",
+      abs(_duty[0]["cool_s"] - winding.thermal_time_constant_s(_mo)
+          * math.log((120.0 - 25.0) / (90.0 - 25.0))) < 1e-9)
+_T, _dt, _cool = 120.0, 0.005, 0.0
+while _T > 90.0:
+    _T += _dt * (-(_T - 25.0) / _mo["rth_k_per_w"]) / _mo["cth_j_per_k"]
+    _cool += _dt
+check("and an Euler integration of the same ODE takes the same time to fall 30 K",
+      abs(_cool - _duty[0]["cool_s"]) < 0.5, (_cool, _duty[0]["cool_s"]))
+_mid = _duty[1]
+_T, _dt, _hot = 90.0, 0.005, 0.0
+while _T < 120.0:
+    _T += _dt * (5.0 ** 2 * winding.r_at(_mo, _T) - (_T - 25.0) / _mo["rth_k_per_w"]) / _mo["cth_j_per_k"]
+    _hot += _dt
+check("the hold the table reports is the same integration, from the cycle's own start temperature",
+      abs(_hot - _mid["hold_s"]) < 0.5, (_hot, _mid["hold_s"]))
+check("a bigger pulse delivers less mean current, not more",
+      all(b["mean_a"] < a["mean_a"] for a, b in zip(_duty, _duty[1:])),
+      [(r["current_a"], round(r["mean_a"], 2)) for r in _duty])
+check("and every cycle delivers less than the current the winding holds for ever",
+      all(r["of_continuous"] < 1.0 for r in _duty),
+      [(r["current_a"], round(r["of_continuous"], 3)) for r in _duty])
+check("the README quotes the duty-cycle table and the paragraph that reads it",
+      winding.duty_cycle_markdown(_duty) in open(os.path.join(
+          os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md")).read())
+
+
+#: the count check is the last thing in this file on purpose: a check added below it would not be
+#: counted, and the README would go on stating a number the file no longer runs
 check("the reproduce block states the real number of checks",
       bool(_m) and int(_m.group(1)) == ran[0] + 1,
       "README says %s, file runs %d" % (_m.group(1) if _m else "nothing", ran[0] + 1))
