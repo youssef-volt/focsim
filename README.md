@@ -15,7 +15,7 @@
   <img alt="deps" src="https://img.shields.io/badge/deps-numpy%20%C2%B7%20matplotlib-0b7285?style=flat-square">
   <img alt="simulated" src="https://img.shields.io/badge/all%20numbers-simulated-b45309?style=flat-square">
   <img alt="data" src="https://img.shields.io/badge/third--party%20data-none-1f6f43?style=flat-square">
-  <img alt="code licence" src="https://img.shields.io/badge/code%20licence-not%20chosen-6b7280?style=flat-square">
+  <img alt="code licence" src="https://img.shields.io/badge/code%20licence-MIT-1f6f43?style=flat-square">
 </p>
 
 **Size the current loop and the speed loop of a field-oriented drive, and see what the transport delay and the voltage limit actually cost you.**
