@@ -924,10 +924,29 @@ check("the d-axis PI holds the reference it is given",
 _ana = coupling.max_electrical_hz(motor_mod.get("5065-hub"), 5.0)
 _over = coupling.simulate(motor_mod.get("5065-hub"), 700.0, iq_ref=5.0, we_hz=1.2 * _ana,
                           t_end=0.02, decoupled=True)
-check("and the simulated inverter clamps each axis, not the vector, which is why it holds above the "
+check("and the default inverter clamps each axis, not the vector, which is why it holds above the "
       "vector limit",
       abs(_over["iq_error"]) < 0.5,
       "iq error %+.2f A at 1.2x the %.0f Hz vector limit" % (_over["iq_error"], _ana))
+
+# the claim itself, measured on the vector rather than on the axes: the default clamp can ask the
+# bridge for sqrt(2) times the bus, and the vector clamp cannot - which is what the Limits now say
+_m = motor_mod.get("5065-hub")
+_vmax = _m["vmax"]
+#: both axes have to be asked for volts for the difference to show: with id at zero the d axis is
+#: idle and the per-axis clamp is only a percent over the bus, not sqrt(2) of it
+_axes = coupling.simulate(_m, 700.0, iq_ref=5.0, we_hz=1.6 * _ana, t_end=0.02, decoupled=True,
+                          id_ref_a=-5.0)
+_vec = coupling.simulate(_m, 700.0, iq_ref=5.0, we_hz=1.6 * _ana, t_end=0.02, decoupled=True,
+                         id_ref_a=-5.0, vector_limit=True)
+_peak_axes = max(math.hypot(r["vd"], r["vq"]) for r in _axes["trace"])
+_peak_vec = max(math.hypot(r["vd"], r["vq"]) for r in _vec["trace"])
+check("the per-axis clamp leaves the vector above the bus, and the vector clamp does not",
+      _peak_axes > _vmax * 1.35 and _peak_vec <= _vmax * (1.0 + 1e-9),
+      "vector %.2f V per axis against %.2f V clamped, vmax %.2f" % (_peak_axes, _peak_vec, _vmax))
+check("and the vector clamp tracks the q reference at least as well, so the convention costs nothing",
+      abs(_vec["iq_error"]) <= abs(_axes["iq_error"]) + 1e-9,
+      "iq error %+.3f A clamped against %+.3f A per axis" % (_vec["iq_error"], _axes["iq_error"]))
 
 # a d-axis reference other than zero: what it buys, and whether the loop can hold it
 _hold = coupling.hold_reference(motor_mod.get("5065-hub"), id_refs=(0.0, -4.45, -8.66))

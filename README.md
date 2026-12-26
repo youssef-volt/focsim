@@ -1920,7 +1920,7 @@ python3 -m focsim bus
 python3 -m focsim switching --motor servo-small
 
 # 10. tests, no pytest needed
-python3 tests/test_focsim.py      # 437 checks, and the design and rate tables above are read back out of this file
+python3 tests/test_focsim.py      # 439 checks, and the design and rate tables above are read back out of this file
 
 # 11. prove the page and the package agree
 python3 tools/parity_check.py
@@ -2644,9 +2644,11 @@ curve. The floor is a number I set, exactly as the knee is, and a real curve is 
   interpolation or an observer to exist at that bandwidth at all.
   The delay is a transport delay on the measurement, not a model of how a particular sensor produces
   it.
-- **The simulated inverter clamps each axis, not the vector.** `coupling.simulate` limits |vd| and
-  |vq| to vmax separately, so a run can sit at up to sqrt(2) times the bus that the dq equations
-  allow. It does, but the size of that is 2 to 3 percent, not the 21 to 61 percent the raw comparison
+- **The simulated inverter clamps each axis by default; the vector clamp is an option.** The
+  default `coupling.simulate` limits |vd| and |vq| to vmax separately, so a run can sit at up to
+  sqrt(2) times the bus that the dq equations allow - 39.19 V against a 27.71 V bus on the 5065 with
+  the d axis loaded - and `vector_limit=True` holds the magnitude instead, which the suite now
+  measures both ways. It does, but the size of that is 2 to 3 percent, not the 21 to 61 percent the raw comparison
   against `max_electrical_hz` suggests: with the q axis asked for 5 A the per-axis clamp holds to
   1531 Hz on the 5065 and the vector clamp to 1503 Hz, 1747 against 1703 Hz on the drone, and 177
   against 171 Hz on the servo (`coupling --clamp-effect` measures it). The rest of the gap is that
