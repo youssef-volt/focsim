@@ -16,6 +16,7 @@
   <img alt="simulated" src="https://img.shields.io/badge/all%20numbers-simulated-b45309?style=flat-square">
   <img alt="data" src="https://img.shields.io/badge/third--party%20data-none-1f6f43?style=flat-square">
   <img alt="code licence" src="https://img.shields.io/badge/code%20licence-MIT-1f6f43?style=flat-square">
+  <img alt="ci" src="https://github.com/youssef-volt/focsim/actions/workflows/ci.yml/badge.svg">
 </p>
 
 **Size the current loop and the speed loop of a field-oriented drive, and see what the transport delay and the voltage limit actually cost you.**
@@ -1936,6 +1937,18 @@ sensing figure reads `results/sensing.json`, which step 7 writes). The whole pip
 of seconds.
 
 Requires Python 3.10+, numpy and matplotlib. The demo needs a browser; the parity check also needs node.
+
+### What the badge proves
+
+`.github/workflows/ci.yml` runs in two jobs. The first runs `tests/test_focsim.py` and then
+`tools/parity_check.py`, which needs node. The second does what the block above does, in the same
+order, and then requires `git status` empty: every result file, every figure and `demo/index.html`
+are regenerated from the code in a fresh clone and compared against what is committed. So a green
+badge means the committed numbers are the numbers this code produces, not that the code runs.
+
+The one step that is not byte-compared is the screenshot: it needs the runner's own Chrome, and the
+bytes of a PNG move with the browser version. CI requires the capture to succeed and to produce a
+PNG over 50 kB, and uploads the artefacts so a regenerated figure can be committed against this code.
 
 ### What the body diode's stored charge costs, and where it comes from
 

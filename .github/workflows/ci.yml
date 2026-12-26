@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "numpy==2.2.6" "matplotlib==3.10.9"
+      - name: the checks
+        run: python3 tests/test_focsim.py
+      # node is on the runner image already; the script runs demo/engine.js under it and compares
+      # rise time, overshoot and final value against the Python package
+      - name: the page's engine agrees with the package
+        run: |
+          node --version
+          python3 tools/parity_check.py
+
+  artefacts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "numpy==2.2.6" "matplotlib==3.10.9"
+      # the README's reproduce block, in the order it is written. This re-simulates every number and
+      # redraws every figure; nothing in this step reads a cached result, so a run that passes is
+      # evidence the committed results are what the code produces rather than what it once produced.
+      - name: regenerate every committed result, figure and page
+        run: |
+          python3 -m focsim design
+          python3 -m focsim report
+          python3 -m focsim design --rate-sweep --json > results/rate_sweep.json
+          python3 tools/make_figures.py
+          python3 tools/build_demo.py
+      - name: the committed artefacts are what this code produces
+        run: |
+          git status --short
+          test -z "$(git status --short)"
+      # the capture uses the runner's own Chrome, whose version moves with the image, and the bytes of
+      # a PNG depend on it. So the picture is checked to be produced and to be a picture, not
+      # byte-compared: a Chrome bump should not turn this red when nothing in the repo changed.
+      - name: the demo page still captures
+        run: |
+          python3 tools/make_screenshot.py
+          python3 -c "import sys; d=open('results/demo_screenshot.png','rb').read(); assert d[:8]==b'\x89PNG\r\n\x1a\n' and len(d)>50000, len(d); print('screenshot', len(d), 'bytes')"
+      - name: keep the regenerated artefacts, so they can be committed against this code
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regenerated-artefacts
+          path: |
+            results/
+            demo/index.html
