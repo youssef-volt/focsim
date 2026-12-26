@@ -2720,7 +2720,7 @@ curve. The floor is a number I set, exactly as the knee is, and a real curve is 
 
 ## Licence
 
-Code licence: not chosen yet. Until one is added, the code is not licensed for reuse.
+Code licence: MIT, see [LICENSE](LICENSE).
 
 No third-party data is used or redistributed: the parameter sets are written in `focsim/motor.py` and the results come from this repository's own simulation.
 
